@@ -32,7 +32,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| remove-knowledge-language | — | — | planned | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 导入 hindsight 或 AGENTS.md |
+| remove-knowledge-language | refactor/remove-knowledge-language | — | in_progress | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 导入 hindsight 或 AGENTS.md |
 | branch-naming | — | — | planned | 8 位编号命名、解析与校验 |
 | feature-worktree | — | branch-naming | planned | creating-feature 改 worktree；清单文档；creating-worktree 改从 feature 切出 |
 | landing | — | feature-worktree | planned | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
