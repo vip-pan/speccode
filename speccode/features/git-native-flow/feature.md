@@ -1,0 +1,53 @@
+# feature/git-native-flow — 清单文档
+
+> 本需求用旧版流程（v3：主仓检出的集成分支 + 父实体 state）建设，但自身按新约定维护本清单：feature 分支不做实现，只放本文件和各子变更 squash 落地的提交。设计定稿的完整版在 hindsight（文档「git-native-flow — settled design and sub-change split」）。
+
+## 概要
+
+- **目标**：把 speccode 的流程状态全部交给 git 表达。feature 一律是 worktree，实现全部在子变更 worktree，父子关系和进度由分支名与入库文档派生；引擎收缩到 PR、hooks、config、MCP。
+- **动机**：旧版 creating-feature 在主仓 `git checkout -b` 集成分支，占用了主仓唯一的 HEAD，两个大需求无法并行；集中式未入库的 state 不随分支走，也没有清理机制。
+- **范围**：
+  - 主仓 HEAD 固定在 trunk。creating-feature 创建 feature worktree，只维护本清单。
+  - 分支命名：`feature|refactor|bugfix|chore/{8 位编号}-{标题}`；子变更 `worktree/{父编号}-{子标题}`，单子变更复制父标题。
+  - 清单文档：`speccode/features/<slug>/feature.md`，只能经 feature worktree 写入，含概要、子变更状态表、变更记录。
+  - 落地：finishing-worktree 用 `merge --squash` 回 feature 并更新清单；finishing-feature 归档清单后 PR 到 trunk；无状态续跑。
+  - 测试分支：archiving 与 finishing-worktree 之间的独立可选命令，用原始提交做真实合并，测试分支可随时从 trunk 重建。
+  - status 三处（子变更内、feature 内、trunk 在飞清单），全部只读派生；init 和 reset 仅在 trunk。
+  - 移除 state、reconcile、memory、知识库、`config.language`。
+  - lite 模式保留并缩小降级表；README 和 DESIGN 的中英两版写明完整模式与 lite 的差别。
+- **不做**：文档流命令（proposing 到 archiving）的行为、SDD 方法论命令。
+- **体量**：大需求，整体上线，8 个子变更。改动前基线：lib 16 个模块、verb 26 个、测试 347 条、skill 24 个、spec 15 份。
+- **测试分支**：本需求开发期间新的 testing 命令还不存在，是否人工合入测试分支由用户在子变更 archiving 后决定。
+- **探索记忆**：按新方向没有写 `_exploring/<topic>`，本文件的概要段就是探索结论的载体。
+
+## 约定
+
+- **写入方式**：任何会话要改本文件，都提交到 feature 分支（本需求即集成分支 `feature/git-native-flow`）；不在子变更 worktree 里改它手里的副本。
+- **变更记录**：与变更本身在同一个 commit 里写全，包括改了什么、为什么、影响哪些子变更。`- [ ]` 表示待确认，确认后改成 `- [x]`；确认时可以直接修改或驳回条目。
+- **门禁**：子变更落地前，它的待确认条目必须清零；发 PR 前，全表的待确认条目必须清零。
+- **已落地的子变更**不能改删，只能新增一个子变更去修正。
+- **落地提交**不写进本表，由 squash 提交的 trailer 派生。
+
+## 子变更状态表
+
+| 子变更 | 分支 | 依赖 | 状态 | 说明 |
+|---|---|---|---|---|
+| remove-knowledge-language | — | — | planned | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 导入 hindsight 或 AGENTS.md |
+| branch-naming | — | — | planned | 8 位编号命名、解析与校验 |
+| feature-worktree | — | branch-naming | planned | creating-feature 改 worktree；清单文档；creating-worktree 改从 feature 切出 |
+| landing | — | feature-worktree | planned | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
+| testing | — | feature-worktree | planned | 测试分支循环命令、测试 worktree、重建测试分支 |
+| checklist-status | — | landing | planned | 变更记录与确认门禁、三处 status |
+| remove-state-memory | — | checklist-status | planned | 移除 state、reconcile、memory 及对应 verb 和 MCP tool；改 init、reset |
+| lite-engine-docs | — | 其余全部 | planned | 重画 lite 边界、引擎 verb 定稿、README、DESIGN、spec、CHANGELOG |
+
+- 状态取值（初版）：`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
+- 本需求的子变更由旧版 creating-worktree 创建，分支名是 `<type>/<slug>`；新命名规则从本需求合入后的下一个需求起生效。
+
+## 留给 proposing 的细节
+
+testing 命令名、提交 trailer 的格式、清单状态用词、编号的字符集、测试 worktree 的规则、测试命令探测表（现有 skill 引用的“既有探测表”找不到表本身）。
+
+## 变更记录
+
+- 2026-11-29 建立需求。8 个子变更来自探索出口的拆分建议，父 slug `git-native-flow` 是探索时的建议名。
