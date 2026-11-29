@@ -1,5 +1,9 @@
 ## [Unreleased]
 
+- Removed: **BREAKING** 知识集能力——`distilling-knowledge` / `recording-knowledge` 两个 skill、`read-knowledge` / `read-consumed-archives` / `write-consumed-archives` / `write-knowledge` 四个 verb 与同名 MCP tool、`lib/knowledge.mjs` 与 `speccode/knowledge/` 知识层整体移除,认知型命令入口不再读知识集。升级路径:项目知识改由外部记忆组件维护,speccode 只保留 `speccode/spec/` 与 `speccode/archive/`;用户仓库里既有的 `speccode/knowledge/` 目录会变为惰性内容(speccode 不再读写它),需自行迁移或删除。
+- Removed: **BREAKING** config 的 `language` 字段——init 不再询问工作语言,产工件命令不再带「语言守护」,`write-config` 不再校验该字段。升级路径:工件语言约定写进 AGENTS.md / CLAUDE.md(优先;该约定经宿主载入项目指令文件生效,speccode 自身不提供登记机制),或在会话中直接声明,否则跟随交互语言;残留的 `language` 键按未知键容忍与忽略。
+- Changed: **BREAKING** 契约版本 1 → 2(`CONTRACT_VERSION`)——知识 verb 与 MCP tool 的删除属 prose 可见的不兼容变更。
+
 ## [0.8.0] - 2026-10-22
 
 > EN: the prose-core split — the plugin works without its engine (lite document flow in 22 skills), the engine mounts via PATH or MCP with a self-reported contract version, memories live in their worktrees, config is a marker; two BREAKING retirements (SDD verbs → companion scripts; trunk/remote/code_intel_tools fields → default-branch verb).

@@ -65,34 +65,17 @@ test('write-config reads stdin and persists atomically', () => {
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('write-config rejects invalid language tag without writing', () => {
+test('write-config passes a legacy language key through untouched (field retired)', () => {
   const repo = makeRepo();
   const cfg = JSON.stringify({
-    version: 3, initialized_at: '2026-09-07T00:00:00.000Z', trunk: 'main',
-    remote: 'origin', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
-    code_intel_tools: [], language: 'not a tag!',
-  });
-  const r = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { input: cfg, encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  const out = JSON.parse(r.stdout);
-  assert.equal(out.ok, false);
-  assert.ok(!existsSync(join(repo, '.speccode', 'config.json')));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-config accepts a valid language tag as-is', () => {
-  const repo = makeRepo();
-  const cfg = JSON.stringify({
-    version: 3, initialized_at: '2026-09-07T00:00:00.000Z', trunk: 'main',
-    remote: 'origin', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
-    code_intel_tools: [], language: 'zh-CN',
+    version: 3, initialized_at: '2026-09-07T00:00:00.000Z', pr_tool: 'none',
+    language: 'not a tag!',
   });
   const r = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
     { input: cfg, encoding: 'utf8' });
   assert.equal(r.status, 0);
   const saved = JSON.parse(readFileSync(join(repo, '.speccode', 'config.json'), 'utf8'));
-  assert.equal(saved.language, 'zh-CN');
+  assert.equal(saved.language, 'not a tag!');
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -660,51 +643,38 @@ test('resolve-worktree-dir: 仓库内已忽略 → ignore inside+ignored:true', 
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('read-knowledge --index returns content and exists flag', () => {
+test('knowledge verbs are unknown verbs now (exit 1, ok:false, "unknown verb" error)', () => {
   const repo = makeRepo();
-  const root = join(repo, 'speccode', 'knowledge');
-  mkdirSync(join(root, 'business'), { recursive: true });
-  writeFileSync(join(root, '_index.md'), '# 知识索引\n');
-  writeFileSync(join(root, 'business', 'domain.md'), '# 领域知识\n');
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--index');
-  assert.equal(code, 0);
-  assert.equal(json.exists, true);
-  assert.equal(json.content, '# 知识索引\n');
+  for (const v of ['read-knowledge', 'write-knowledge', 'read-consumed-archives', 'write-consumed-archives']) {
+    const { code, json } = runCli(repo, v, '--cwd', repo);
+    assert.equal(code, 1, `${v} must be rejected`);
+    assert.equal(json.ok, false);
+    assert.equal(json.error, `unknown verb: ${v}`);
+  }
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('read-knowledge --topic resolves by basename', () => {
+test('a trailing flag with no value hits the usage guard, not a TypeError (read-memory --branch)', () => {
   const repo = makeRepo();
-  const root = join(repo, 'speccode', 'knowledge');
-  mkdirSync(join(root, 'business'), { recursive: true });
-  writeFileSync(join(root, 'business', 'domain.md'), '# 领域知识\n');
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--topic', 'domain');
-  assert.equal(code, 0);
-  assert.equal(json.exists, true);
-  assert.equal(json.path, 'business/domain.md');
-  assert.equal(json.content, '# 领域知识\n');
+  // `--branch` as the trailing flag with nothing after it parses to boolean
+  // `true` (parseArgs), not a missing value; handlers guard with `=== true`.
+  const { code, json } = runCli(repo, 'read-memory', '--cwd', repo, '--branch');
+  assert.equal(code, 1);
+  assert.equal(json.ok, false);
+  assert.equal(json.error, 'read-memory requires --branch <F>');
+  assert.ok(!/is not a function/.test(json.error || ''), `expected a clean error, got: ${json.error}`);
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('read-knowledge on project without knowledge dir returns exists false, exit 0', () => {
+test('a trailing flag with no value never writes (write-memory --branch)', () => {
   const repo = makeRepo();
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--index');
-  assert.equal(code, 0);
-  assert.equal(json.ok, true);
-  assert.equal(json.exists, false);
-  assert.equal(json.content, null);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-knowledge without flags lists files and index', () => {
-  const repo = makeRepo();
-  const root = join(repo, 'speccode', 'knowledge');
-  mkdirSync(join(root, 'business'), { recursive: true });
-  writeFileSync(join(root, 'business', 'domain.md'), '# 领域知识\n');
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.files, ['business/domain.md']);
-  assert.equal(json.index, null);
+  const r = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '--json-stdin'],
+    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'x' }), encoding: 'utf8' });
+  assert.equal(r.status, 1);
+  const out = JSON.parse(r.stdout.trim());
+  assert.equal(out.ok, false);
+  assert.equal(out.error, 'write-memory requires --branch <F>');
+  assert.ok(!existsSync(join(repo, '.speccode', 'memory')), 'no memory file may be created');
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -713,208 +683,6 @@ function runCliStdin(repo, ...args) {
   const r = spawnSync('node', [BIN, ...args], { cwd: repo, encoding: 'utf8', input });
   return { code: r.status, json: JSON.parse(r.stdout.trim()) };
 }
-
-test('write-knowledge replace writes atomically via stdin JSON', () => {
-  const repo = makeRepo();
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', 'business/domain.md', '--json-stdin',
-    JSON.stringify({ mode: 'replace', content: '# 领域知识\n' }));
-  assert.equal(code, 0);
-  assert.equal(json.ok, true);
-  assert.equal(json.path, 'business/domain.md');
-  assert.equal(readFileSync(join(repo, 'speccode', 'knowledge', 'business', 'domain.md'), 'utf8'), '# 领域知识\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge append-hand is retired (unknown mode)', () => {
-  const repo = makeRepo();
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', 'development/pitfalls.md', '--json-stdin',
-    JSON.stringify({ mode: 'append-hand', content: 'x' }));
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  assert.match(json.error, /unknown mode: append-hand/);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge replace-distilled keeps legacy marker bytes as hand text', () => {
-  const repo = makeRepo();
-  const p = join(repo, 'speccode', 'knowledge', 'development', 'pitfalls.md');
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, 'hand A\n<!-- promoted-from: cap/old -->\nold body\n<!-- /promoted -->\nhand B\n');
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', 'development/pitfalls.md', '--json-stdin',
-    JSON.stringify({ mode: 'replace-distilled', blocks: [{ source: 'cap/old', body: 'new body' }] }));
-  assert.equal(code, 0);
-  assert.equal(json.ok, true);
-  const out = readFileSync(p, 'utf8');
-  assert.ok(out.includes('<!-- promoted-from: cap/old -->'), '旧标记字节留在 hand 区');
-  assert.ok(out.includes('<!-- distilled-from: cap/old -->'), '新块按现行格式追加');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge replace-hand replaces hand region, keeps distilled blocks', () => {
-  const repo = makeRepo();
-  const p = join(repo, 'speccode', 'knowledge', 'development', 'pitfalls.md');
-  mkdirSync(dirname(p), { recursive: true });
-  writeFileSync(p, 'hand A\n<!-- distilled-from: cap/x -->\nbody\n<!-- /distilled -->\nhand B\n');
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', 'development/pitfalls.md', '--json-stdin',
-    JSON.stringify({ mode: 'replace-hand', content: '## 手写\n整理后内容\n' }));
-  assert.equal(code, 0);
-  assert.equal(json.ok, true);
-  assert.equal(readFileSync(p, 'utf8'), '## 手写\n整理后内容\n\n<!-- distilled-from: cap/x -->\nbody\n<!-- /distilled -->\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge replace-hand rejects missing content', () => {
-  const repo = makeRepo();
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', 'development/pitfalls.md', '--json-stdin',
-    JSON.stringify({ mode: 'replace-hand' }));
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  assert.match(json.error, /replace-hand requires content/);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge rejects unsafe rel with exit 1', () => {
-  const repo = makeRepo();
-  const { code, json } = runCliStdin(repo, 'write-knowledge', '--cwd', repo, '--rel', '../evil.md', '--json-stdin',
-    JSON.stringify({ mode: 'replace', content: 'x' }));
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge requires --json-stdin', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'write-knowledge', '--cwd', repo, '--rel', 'a.md');
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-knowledge --topic --blocks ignores legacy promoted markers', () => {
-  const repo = makeRepo();
-  const root = join(repo, 'speccode', 'knowledge');
-  mkdirSync(join(root, 'development'), { recursive: true });
-  writeFileSync(join(root, 'development', 'pitfalls.md'), 'hand\n<!-- promoted-from: archive/a/ -->\nbody\n<!-- /promoted -->\n');
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--topic', 'pitfalls', '--blocks');
-  assert.equal(code, 0);
-  assert.equal(json.exists, true);
-  assert.deepEqual(json.blocks, [], '旧标记不是蒸馏块');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-knowledge --topic --blocks parses current distilled markers', () => {
-  const repo = makeRepo();
-  const root = join(repo, 'speccode', 'knowledge');
-  mkdirSync(join(root, 'development'), { recursive: true });
-  writeFileSync(join(root, 'development', 'pitfalls.md'), 'hand\n<!-- distilled-from: archive/a/ -->\nbody\n<!-- /distilled -->\n');
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--topic', 'pitfalls', '--blocks');
-  assert.equal(code, 0);
-  assert.equal(json.exists, true);
-  assert.deepEqual(json.blocks, [{ source: 'archive/a/', body: 'body' }]);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge mode index renders and writes _index.md', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-knowledge', '--cwd', repo, '--rel', '_index.md', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'index', heading: '知识索引', entries: [{ section: '业务方向', items: [{ title: '领域知识', file: 'business/domain.md', summary: '术语' }] }] }) });
-  assert.equal(w.status, 0);
-  assert.equal(JSON.parse(w.stdout.trim()).ok, true);
-  assert.equal(readFileSync(join(repo, 'speccode', 'knowledge', '_index.md'), 'utf8'), '# 知识索引\n\n## 业务方向\n- 领域知识 → business/domain.md:术语\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge mode index requires heading', () => {
-  const repo = makeRepo();
-  const base = { mode: 'index', entries: [{ section: 'dev', items: [{ title: 't', file: 'development/t.md', summary: 's' }] }] };
-  const missing = spawnSync('node', [BIN, 'write-knowledge', '--cwd', repo, '--rel', '_index.md', '--json-stdin'],
-    { input: JSON.stringify(base), encoding: 'utf8' });
-  assert.equal(missing.status, 1);
-  assert.equal(JSON.parse(missing.stdout).error, 'mode index requires heading');
-
-  const ok = spawnSync('node', [BIN, 'write-knowledge', '--cwd', repo, '--rel', '_index.md', '--json-stdin'],
-    { input: JSON.stringify({ ...base, heading: 'Knowledge Index' }), encoding: 'utf8' });
-  assert.equal(ok.status, 0);
-  const idx = readFileSync(join(repo, 'speccode', 'knowledge', '_index.md'), 'utf8');
-  assert.ok(idx.startsWith('# Knowledge Index\n'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-knowledge --rel with no value returns a clean error and writes no junk file', () => {
-  const repo = makeRepo();
-  // `--rel` as the trailing flag with nothing after it parses to boolean
-  // `true` (parseArgs), not a missing value; `!rel` doesn't catch that.
-  const { code, json } = runCli(repo, 'write-knowledge', '--cwd', repo, '--json-stdin', '--rel');
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  assert.ok(!existsSync(join(repo, 'speccode', 'knowledge', 'true')));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-knowledge --topic with no value returns a clean error, not a TypeError leak', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'read-knowledge', '--cwd', repo, '--topic');
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  assert.ok(!/is not a function/.test(json.error || ''), `expected a clean error, got: ${json.error}`);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-consumed-archives reports consumed/unconsumed and bootstrap flag', () => {
-  const repo = makeRepo();
-  const kroot = join(repo, 'speccode', 'knowledge');
-  const aroot = join(repo, 'speccode', 'archive');
-  mkdirSync(kroot, { recursive: true });
-  mkdirSync(join(aroot, '2026-08-10-foo'), { recursive: true });
-  mkdirSync(join(aroot, '2026-08-11-bar'), { recursive: true });
-  writeFileSync(join(kroot, '_distilled.meta.json'), JSON.stringify({ consumed_archives: ['2026-08-10-foo'] }));
-  const { code, json } = runCli(repo, 'read-consumed-archives', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.consumed, ['2026-08-10-foo']);
-  assert.deepEqual(json.unconsumed, ['2026-08-11-bar']);
-  // present = 盘上归档包全集(stale 判定的数据源:consumed 里指向已删包的条目
-  // 不在 present 中 → 其 carry-forward 块判 stale)。
-  assert.deepEqual(json.present, ['2026-08-10-foo', '2026-08-11-bar']);
-  assert.equal(json.bootstrap, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-consumed-archives bootstrap when sidecar missing', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, 'speccode', 'archive', '2026-08-10-foo'), { recursive: true });
-  const { code, json } = runCli(repo, 'read-consumed-archives', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.consumed, []);
-  assert.deepEqual(json.unconsumed, ['2026-08-10-foo']);
-  assert.deepEqual(json.present, ['2026-08-10-foo']);
-  assert.equal(json.bootstrap, true);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-consumed-archives reads stdin and merges atomically', () => {
-  const repo = makeRepo();
-  const kroot = join(repo, 'speccode', 'knowledge');
-  mkdirSync(kroot, { recursive: true });
-  writeFileSync(join(kroot, '_distilled.meta.json'), JSON.stringify({ consumed_archives: ['a'] }));
-  const input = JSON.stringify({ add: ['b', 'a'] });
-  const w = spawnSync('node', [BIN, 'write-consumed-archives', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input, encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const out = JSON.parse(w.stdout.trim());
-  assert.ok(out.ok);
-  assert.deepEqual(out.consumed, ['a', 'b']);
-  const file = JSON.parse(readFileSync(join(kroot, '_distilled.meta.json'), 'utf8'));
-  assert.deepEqual(file.consumed_archives, ['a', 'b']);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-consumed-archives without --json-stdin fails', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'write-consumed-archives', '--cwd', repo);
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
 
 test('executing-plans.md documents the tick-task completion step', () => {
   const md = readFileSync(join(__dirname, '..', 'skills', 'executing-plans', 'SKILL.md'), 'utf8');
@@ -954,14 +722,14 @@ test('no skill references retired config fields or the retired detection verb', 
   }
 });
 
-test('咨询 prose: 4 认知命令保留「代码智能工具」措辞,全 skills 无 code_intel_tools 字段名 / 知识库工具咨询 残留', () => {
+test('咨询 prose: 3 认知命令保留「代码智能工具」措辞,全 skills 无 code_intel_tools 字段名 / 知识库工具咨询 残留', () => {
   const skillsDir = join(__dirname, '..', 'skills');
   for (const name of readdirSync(skillsDir).sort()) {
     const md = readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8');
     assert.ok(!md.includes('code_intel_tools'), `skills/${name}/SKILL.md 不再引用已退役的 code_intel_tools 字段`);
     assert.ok(!md.includes('知识库工具咨询'), `skills/${name}/SKILL.md 不得残留"知识库工具咨询"措辞`);
   }
-  for (const f of ['exploring', 'proposing', 'brainstorming', 'distilling-knowledge']) {
+  for (const f of ['exploring', 'proposing', 'brainstorming']) {
     const md = readFileSync(join(skillsDir, f, 'SKILL.md'), 'utf8');
     assert.ok(md.includes('代码智能工具'), `${f} 必须含"代码智能工具"措辞`);
   }
@@ -1063,7 +831,7 @@ test('skills 宿主中立守卫:无宿主专属 token、无 speccode.mjs 调用�
   const files = readdirSync(skillsDir, { recursive: true })
     .map((f) => String(f))
     .filter((f) => f.endsWith('SKILL.md'));
-  assert.ok(files.length >= 24, `expected >=24 SKILL.md, found ${files.length}`);
+  assert.ok(files.length >= 22, `expected >=22 SKILL.md, found ${files.length}`);
   const refDir = join(__dirname, '..', 'references');
   const refFiles = readdirSync(refDir).filter((f) => f.endsWith('.md'));
   for (const rel of [...files.map((f) => `skills/${f}`), ...refFiles.map((f) => `references/${f}`)]) {

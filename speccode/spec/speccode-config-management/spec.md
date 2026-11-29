@@ -12,20 +12,20 @@
 
 init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"gh" | "glab" | "none"`,init 经 remote URL 猜测并经用户确认写入;`query-pr` 在缺失或 `none` 时拒绝实际查询)、`worktree_dir`(worktree 基础目录,缺省 `".speccode/worktrees"` 由 `resolve-worktree-dir` 单源解析)。
 
-可选字段:`hooks`(事件名 → shell 命令字符串;缺失视为全部事件无 hook,见 hook-event-integration);`language`(工件语言,BCP-47 语言标签自由 tag,格式经 lib 校验,由 init 经用户确认写入;缺失视为未记录,工件语言跟随交互语言,见「language 字段校验与登记」)。
+可选字段:`hooks`(事件名 → shell 命令字符串;缺失视为全部事件无 hook,见 hook-event-integration)。
 
-`trunk`、`remote`、`code_intel_tools` 为历史已删除字段:引擎不定义退役字段机制,字段集之外的未知键(含上述三键与更早版本的 `host`、`worktree_prefix`)在读取时按普通未知键容忍与忽略,不产出警告、不被引擎消费、不进 init 字段 diff;init 整体重写 config 时它们自然消失(沿用既有未知键语义,不设特殊清理机制)。
+`trunk`、`remote`、`code_intel_tools`、`language` 为历史已删除字段:引擎不定义退役字段机制,字段集之外的未知键(含上述四键与更早版本的 `host`、`worktree_prefix`)在读取时按普通未知键容忍与忽略,不产出警告、不被引擎消费、不进 init 字段 diff;init 整体重写 config 时它们自然消失(沿用既有未知键语义,不设特殊清理机制)。
 
 主干分支名 SHALL 经 `default-branch` verb 运行时解析(见「default-branch 运行时探测」),MUST NOT 作为 config 字段存在;git remote 名恒为 `origin`(引擎内单源常量),MUST NOT 作为 config 字段存在。同一项目的 `.speccode/` 因此不含任何宿主或环境耦合字段,多 agent 共用天然成立。
 
 #### Scenario: 首次 init 后最小形状
 
 - **WHEN** 用户执行 `/speccode:init` 并接受全部默认
-- **THEN** `.speccode/config.json` MUST 存在,`version` 为 `3`,含 `initialized_at`、`pr_tool`、`worktree_dir`,且不含 `trunk`、`remote`、`code_intel_tools`
+- **THEN** `.speccode/config.json` MUST 存在,`version` 为 `3`,含 `initialized_at`、`pr_tool`、`worktree_dir`,且不含 `trunk`、`remote`、`code_intel_tools`、`language`
 
 #### Scenario: 含历史已删除字段的 config 读取不报错
 
-- **WHEN** config 中残留历史版本的已删除字段(如 `trunk`、`remote`、`code_intel_tools`、`host` 或更早版本的 `worktree_prefix`)
+- **WHEN** config 中残留历史版本的已删除字段(如 `trunk`、`remote`、`code_intel_tools`、`language`、`host` 或更早版本的 `worktree_prefix`)
 - **THEN** 引擎各 verb 读取该 config 时 MUST 正常工作不报错,该字段被作为未知键忽略,`validateConfigShape` 对其 MUST NOT 产出警告
 
 #### Scenario: worktree_dir 缺省中性
@@ -160,7 +160,7 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 
 ### Requirement: 写 verb stdin 契约
 
-引擎的写 verb(`write-config` / `write-state` / `write-memory` / `rename-memory` / `write-consumed-archives` / `write-knowledge`)的 JSON payload MUST 由调用前端注入为 `flags.payload`,handler MUST NOT 直接读 stdin:**CLI 前端**(`bin/speccode.mjs`)MUST 要求显式 `--json-stdin` 标志并仅在标志在场时从 stdin 读取 JSON 解析为 payload;缺少该标志时 MUST 返回 `{ok: false}` 并提示用法,MUST NOT 静默从 stdin 阻塞读或从 argv 读取超长 JSON;stdin 内容无法解析为 JSON 时 MUST 返回 `{ok:false, error:"invalid JSON on stdin"}` 且不落盘。**MCP 前端**(`bin/speccode-mcp.mjs`)MUST 以 tool 参数 `payload`(object)承载同一 JSON,并以等效于标志在场的方式调用同一 handler。两前端对同一 payload MUST 产生相同落盘结果。
+引擎的写 verb(`write-config` / `write-state` / `write-memory` / `rename-memory`)的 JSON payload MUST 由调用前端注入为 `flags.payload`,handler MUST NOT 直接读 stdin:**CLI 前端**(`bin/speccode.mjs`)MUST 要求显式 `--json-stdin` 标志并仅在标志在场时从 stdin 读取 JSON 解析为 payload;缺少该标志时 MUST 返回 `{ok: false}` 并提示用法,MUST NOT 静默从 stdin 阻塞读或从 argv 读取超长 JSON;stdin 内容无法解析为 JSON 时 MUST 返回 `{ok:false, error:"invalid JSON on stdin"}` 且不落盘。**MCP 前端**(`bin/speccode-mcp.mjs`)MUST 以 tool 参数 `payload`(object)承载同一 JSON,并以等效于标志在场的方式调用同一 handler。两前端对同一 payload MUST 产生相同落盘结果。
 
 #### Scenario: 缺 --json-stdin 报错
 - **WHEN** 调用 `write-config --cwd .` 但不带 `--json-stdin`
@@ -178,28 +178,12 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 - **WHEN** 经 `tools/call write-config`,`arguments.payload` 为合法 config 对象
 - **THEN** `.speccode/config.json` 经原子写落盘,内容与经 CLI stdin 写入同一对象的结果一致
 
-### Requirement: language 字段校验与登记
-
-config 的 `language` 字段 MUST 经 lib 纯函数格式校验:BCP-47 语言标签(主子标签为 2-3 个小写字母,可附连字符分隔的后续子标签),非法值 MUST 被写 verb 拒绝(`{ok:false, error}` + 非零退出)且不落盘。`language` 的登记 MUST 走 init 询问:推荐值取自当前会话的用户语言(而非 LANG/LC_* 等环境变量),经用户确认后写入;二次 init 按既有字段级幂等 diff 处理该字段。`language` 缺失 = 未记录,工件语言跟随交互语言,MUST NOT 存在其他隐式缺省语言。
-
-#### Scenario: 非法 language 被拒绝
-- **WHEN** write-config 收到 `language: "not a tag!"` 或空串
-- **THEN** 返回 `{ok:false, error}` 且 config.json 不被修改
-
-#### Scenario: init 登记推荐自对话
-- **WHEN** 用户以中文执行 init 并选择登记 language
-- **THEN** 命令 MUST 以对话语言为推荐值(如 zh)询问,经确认后写入 config
-
-#### Scenario: 缺失无隐式缺省
-- **WHEN** config 无 `language` 字段时命令产工件
-- **THEN** 工件语言 MUST 跟随交互语言,引擎与命令 MUST NOT 注入任何缺省语言值
-
 ### Requirement: state/config 形状契约与校验
 
 引擎 SHALL 提供两个纯函数形状校验器,产出警告字符串数组、MUST NOT 抛错:
 
 - `validateStateShape(state)`:v3 普通分支必填 `branch`、`type` ∈ TYPES 枚举、`worktree`(string)、`merge_target`、`status` ∈ 状态枚举、`created_at`(ISO 8601)、`initial_branch`;父实体(`kind:"integration"`)必填 `children`( `{slug}` 数组)且 MUST NOT 含 `worktree`;时间戳字段非 ISO、`worktree` 非字符串、未知顶层键各产出一条警告。
-- `validateConfigShape(config)`:`pr_tool` 非枚举、`trunk`/`remote`/`worktree_dir` 非字符串、`code_intel_tools` 非数组、`hooks` 非字符串映射、`language` 非字符串各产出警告。
+- `validateConfigShape(config)`:`pr_tool` 非枚举、`worktree_dir` 非字符串、`hooks` 非字符串映射各产出警告;历史已删除字段(`trunk`/`remote`/`code_intel_tools`/`language` 等)按未知键对待,MUST NOT 产出警告(与「config.json 字段集」的历史字段容忍语义一致)。
 
 引擎 SHALL 提供只读 verb `lint-state --cwd .`(时间戳校验为形状级——`Z` 结尾 ISO 形态;不校验语义日期;不可解析的 JSON 文件 MUST 被描述为 `unparseable JSON` 警告而非报错):输出 `{ok, config:{warnings}, states:[{branch,warnings}]}`,仅扫描 `state/branches/` 条目。
 

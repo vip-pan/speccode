@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync, existsSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { configPath, loadConfig, saveConfig, backupConfig, diffFields, validateLanguage, validateConfigShape } from '../lib/config.mjs';
+import { configPath, loadConfig, saveConfig, backupConfig, diffFields, validateConfigShape } from '../lib/config.mjs';
 
 function tmp() { return mkdtempSync(join(tmpdir(), 'sc-cfg-')); }
 
@@ -41,29 +41,6 @@ test('diffFields reports changed/added/removed top-level keys', () => {
   assert.ok('remote' in byKey && byKey.remote.new === undefined);
   assert.ok('display' in byKey && byKey.display.old === undefined);
   assert.ok(!('pr_tool' in byKey)); // unchanged omitted
-});
-
-test('validateLanguage accepts BCP-47 tags and normalizes case', () => {
-  assert.equal(validateLanguage('zh'), 'zh');
-  assert.equal(validateLanguage('en'), 'en');
-  assert.equal(validateLanguage('zh-CN'), 'zh-cn');
-  assert.equal(validateLanguage('ja'), 'ja');
-  assert.equal(validateLanguage('en-US'), 'en-us');
-});
-
-test('validateLanguage rejects malformed values', () => {
-  assert.equal(validateLanguage(''), null);
-  assert.equal(validateLanguage('not a tag!'), null);
-  assert.equal(validateLanguage('not_a_tag'), null);
-  assert.equal(validateLanguage('中文'), null);
-  assert.equal(validateLanguage('z'), null);       // 主子标签不足 2 段
-  assert.equal(validateLanguage('fren'), null);    // 主子标签超 3 段
-  assert.equal(validateLanguage('zh-'), null);     // 尾连字符
-  assert.equal(validateLanguage('zh--cn'), null);  // 双连字符
-  assert.equal(validateLanguage('zh_CN'), null);   // 下划线
-  assert.equal(validateLanguage(42), null);
-  assert.equal(validateLanguage(null), null);
-  assert.equal(validateLanguage(undefined), null);
 });
 
 test('backupConfig rotates: keeps only the newest 5 config.json.bak.* files', () => {
@@ -104,10 +81,11 @@ test('validateConfigShape: clean pass + warning surface', () => {
     host: 'zcode', worktree_prefix: 'wt-', display: {},
     hooks: { onPrOpened: 5 }, language: 7,
   }).join('\n');
-  for (const needle of ['pr_tool', 'worktree_dir', 'hooks', 'language']) {
+  for (const needle of ['pr_tool', 'worktree_dir', 'hooks']) {
     assert.ok(w.includes(needle), `warning should mention ${needle}`);
   }
-  for (const retired of ['version', 'host', 'worktree_prefix', 'display']) {
+  // language 已退役:残留键即使携带不当类型也按未知键容忍(零警告语义)。
+  for (const retired of ['version', 'host', 'worktree_prefix', 'display', 'language']) {
     assert.ok(!w.includes(retired), `退役键/版本不再产出警告: ${retired}`);
   }
 });

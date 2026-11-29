@@ -49,11 +49,17 @@ test('STDIN_MODE declares every stdin-reading verb and nothing else', () => {
     'write-state': 'payload',
     'write-memory': 'payload',
     'rename-memory': 'payload',
-    'write-consumed-archives': 'payload',
-    'write-knowledge': 'payload',
     'run-hook': 'fragment',
   });
   for (const verb of Object.keys(STDIN_MODE)) assert.ok(verb in VERBS, `${verb} is a verb`);
+});
+
+test('knowledge verbs and tools are retired', () => {
+  for (const v of ['read-knowledge', 'read-consumed-archives', 'write-consumed-archives', 'write-knowledge']) {
+    assert.equal(VERBS[v], undefined, `${v} must no longer be a verb`);
+    assert.equal(TOOL_META[v], undefined, `${v} must no longer be an MCP tool`);
+    assert.equal(STDIN_MODE[v], undefined, `${v} must no longer read stdin`);
+  }
 });
 
 test('contract-version verb reports contract, engine version and protocol list', () => {

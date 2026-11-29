@@ -122,11 +122,11 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 #### Scenario: 安装后命令命名空间
 - **WHEN** 用户安装 speccode 插件后列出可用命令
-- **THEN** 24 个命令以 `/speccode:` 前缀形式出现:`init`、`exploring`、`creating-feature`、`creating-worktree`、`proposing`、`brainstorming`、`writing-plans`、`applying`、`executing-plans`、`subagent-driven-development`、`dispatching-parallel-agents`、`test-driven-development`、`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`verification-before-completion`、`syncing`、`archiving`、`finishing-worktree`、`finishing-feature`、`status`、`reset`、`recording-knowledge`、`distilling-knowledge`
+- **THEN** 22 个命令以 `/speccode:` 前缀形式出现:`init`、`exploring`、`creating-feature`、`creating-worktree`、`proposing`、`brainstorming`、`writing-plans`、`applying`、`executing-plans`、`subagent-driven-development`、`dispatching-parallel-agents`、`test-driven-development`、`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`verification-before-completion`、`syncing`、`archiving`、`finishing-worktree`、`finishing-feature`、`status`、`reset`
 
 #### Scenario: 旧知识命令名不再出现
 - **WHEN** 用户安装含本变更的版本后列出可用命令
-- **THEN** `/speccode:memorize`、`/speccode:promote-knowledge` MUST NOT 出现
+- **THEN** `/speccode:memorize`、`/speccode:promote-knowledge`、`/speccode:distilling-knowledge`、`/speccode:recording-knowledge` MUST NOT 出现
 
 #### Scenario: 旧命令名不再出现
 - **WHEN** 用户安装 0.2.x 后列出可用命令
@@ -134,7 +134,7 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 ### Requirement: skill frontmatter 契约
 
-`skills/<name>/SKILL.md` 的 frontmatter SHALL 必含 `name` 与 `description` 两个键。`name` 的值 MUST 与所在目录名逐字一致(slug 字符集,不加引号,置于 `description` 之前),MUST NOT 使用展示型标题(0.5.1 的 VS Code Unknown command 病根:name ≠ 调用名时,误读该字段的客户端拼出的路径必错)。`description` 保持英文门面书写(含触发时机语义,同时作为模型自动调用的匹配面;行尾可附括号中文关键词辅助中文查询匹配),长度 MUST NOT 超过 1024 字符(ZCode 硬限,超限即丢弃 skill),并 SHALL 携带统一交互语言纪律:与用户以其使用的语言交互,无法判断时向用户提问,用户确认语言变更后提醒其经 init 重置 config.language。MUST NOT 含 `category`、`tags` 等 commands 时代遗留或非标字段,且 MUST NOT 含「全程中文交互」或任何钉死交互语言的硬指令。skill SHALL 保持模型可自动调用(MUST NOT 设 `disable-model-invocation`),用户显式 `/speccode:<name>` 调用语义不变。
+`skills/<name>/SKILL.md` 的 frontmatter SHALL 必含 `name` 与 `description` 两个键。`name` 的值 MUST 与所在目录名逐字一致(slug 字符集,不加引号,置于 `description` 之前),MUST NOT 使用展示型标题(0.5.1 的 VS Code Unknown command 病根:name ≠ 调用名时,误读该字段的客户端拼出的路径必错)。`description` 保持英文门面书写(含触发时机语义,同时作为模型自动调用的匹配面;行尾可附括号中文关键词辅助中文查询匹配),长度 MUST NOT 超过 1024 字符(ZCode 硬限,超限即丢弃 skill),并 SHALL 携带统一交互语言纪律:与用户以其使用的语言交互,无法判断时向用户提问。speccode MUST NOT 提供语言类 config 字段,description MUST NOT 含任何「重置语言配置」的提醒。MUST NOT 含 `category`、`tags` 等 commands 时代遗留或非标字段,且 MUST NOT 含「全程中文交互」或任何钉死交互语言的硬指令。skill SHALL 保持模型可自动调用(MUST NOT 设 `disable-model-invocation`),用户显式 `/speccode:<name>` 调用语义不变。
 
 #### Scenario: name 等于目录名
 - **WHEN** 检查全部 `skills/<name>/SKILL.md` 的 frontmatter
