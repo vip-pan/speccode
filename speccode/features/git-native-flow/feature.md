@@ -34,7 +34,7 @@
 |---|---|---|---|---|
 | remove-knowledge-language | refactor/remove-knowledge-language | — | done | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 存入 hindsight |
 | branch-naming | feature/branch-naming | — | done | 8 位编号命名、解析与校验；只读 verb `parse-branch` / `new-branch-id` 已可用，创建与收尾命令尚未接线 |
-| feature-worktree | — | branch-naming | planned | creating-feature 改 worktree；清单文档；creating-worktree 改从 feature 切出 |
+| feature-worktree | feature/feature-worktree | branch-naming | in_progress | creating-feature 改 worktree；清单文档；creating-worktree 改从 feature 切出 |
 | landing | — | feature-worktree | planned | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
 | testing | — | feature-worktree | planned | 测试分支循环命令、测试 worktree、重建测试分支 |
 | checklist-status | — | landing | planned | 变更记录与确认门禁、三处 status |
