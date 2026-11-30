@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer, listTools, TOOL_META, EXCLUDED_VERBS } from '../lib/mcp.mjs';
-import { VERBS, STDIN_MODE } from '../lib/verbs.mjs';
+import { VERBS, STDIN_MODE, runVerb } from '../lib/verbs.mjs';
 import { CONTRACT_VERSION, MCP_PROTOCOL_VERSIONS } from '../lib/contract.mjs';
 import { makeRepo } from './helpers/tmprepo.mjs';
 
@@ -220,4 +220,18 @@ test('e2e: MCP front runs through an npm-style symlink (no .mjs suffix)', async 
   const { parsed } = await rpcSession(dir, [{ jsonrpc: '2.0', id: 1, method: 'ping' }], link);
   assert.deepEqual(parsed, [{ jsonrpc: '2.0', id: 1, result: {} }]);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('tools/call exposes parse-branch and new-branch-id with the same results as the verbs', () => {
+  const repo = makeRepo();
+  const s = createServer({ runVerb, engineVersion: '0.0.0-test', defaultCwd: repo });
+  const parsed = s.handleMessage(req(1, 'tools/call', { name: 'parse-branch', arguments: { branch: 'worktree/a1b2c3d4-cart' } }));
+  assert.equal(parsed.result.isError, false);
+  assert.deepEqual(parsed.result.structuredContent, { ok: true, kind: 'sub', type: 'worktree', parentId: 'a1b2c3d4', title: 'cart', slug: 'a1b2c3d4-cart' });
+  const bad = s.handleMessage(req(2, 'tools/call', { name: 'parse-branch', arguments: { branch: 'worktree/payment' } }));
+  assert.equal(bad.result.isError, true);
+  const id = s.handleMessage(req(3, 'tools/call', { name: 'new-branch-id', arguments: {} }));
+  assert.equal(id.result.isError, false);
+  assert.match(id.result.structuredContent.id, /^[0-9a-f]{8}$/);
+  rmSync(repo, { recursive: true, force: true });
 });

@@ -155,3 +155,31 @@ test('lintStateEntries: unparseable JSON is described, never a crash', () => {
   assert.ok(mangled && mangled.warnings.some((w) => w.includes('unparseable')), '坏 JSON 被描述为警告');
   rmSync(root, { recursive: true, force: true });
 });
+
+test('type "worktree" passes the shape lint and the write gate (sub-change branch state)', () => {
+  const dir = tmp();
+  const state = { branch: 'worktree/a1b2c3d4-cart', type: 'worktree', worktree: '/wt/cart',
+    merge_target: 'feature/a1b2c3d4-checkout-flow', status: 'in_progress',
+    created_at: '2026-11-30T00:00:00.000Z', initial_branch: 'feature/a1b2c3d4-checkout-flow' };
+  assert.deepEqual(validateStateShape(state), []);
+  writeState(dir, 'worktree/a1b2c3d4-cart', state);
+  assert.deepEqual(readState(dir, 'worktree/a1b2c3d4-cart'), state);
+  assert.ok(existsSync(join(dir, 'state', 'branches', 'worktree__a1b2c3d4-cart.json')));
+  assert.deepEqual(lintStateEntries(dir), [{ branch: 'worktree/a1b2c3d4-cart', warnings: [] }]);
+  // A numbered feature branch lands in its own state file the same way.
+  const feature = { branch: 'feature/a1b2c3d4-checkout-flow', type: 'feature', worktree: '/wt/checkout-flow',
+    merge_target: 'main', status: 'in_progress',
+    created_at: '2026-11-30T00:00:00.000Z', initial_branch: 'main' };
+  writeState(dir, 'feature/a1b2c3d4-checkout-flow', feature);
+  assert.ok(existsSync(join(dir, 'state', 'branches', 'feature__a1b2c3d4-checkout-flow.json')));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('types outside the enum are still rejected by the write gate', () => {
+  const dir = tmp();
+  assert.throws(
+    () => writeState(dir, 'wip/x', { branch: 'wip/x', type: 'wip', status: 'pending', created_at: '2026-11-30T00:00:00.000Z' }),
+    /invalid type: wip/,
+  );
+  rmSync(dir, { recursive: true, force: true });
+});

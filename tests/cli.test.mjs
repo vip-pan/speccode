@@ -678,6 +678,43 @@ test('a trailing flag with no value never writes (write-memory --branch)', () =>
   rmSync(repo, { recursive: true, force: true });
 });
 
+test('parse-branch prints the parse result and exits 1 on an invalid or missing name', () => {
+  const repo = makeRepo();
+  const good = runCli(repo, 'parse-branch', '--cwd', repo, '--branch', 'feature/a1b2c3d4-checkout-flow');
+  assert.equal(good.code, 0);
+  assert.deepEqual(good.json, { ok: true, kind: 'feature', type: 'feature', id: 'a1b2c3d4', title: 'checkout-flow', slug: 'a1b2c3d4-checkout-flow' });
+  const bad = runCli(repo, 'parse-branch', '--cwd', repo, '--branch', 'worktree/payment');
+  assert.equal(bad.code, 1);
+  assert.equal(bad.json.ok, false);
+  const missing = runCli(repo, 'parse-branch', '--cwd', repo);
+  assert.equal(missing.code, 1);
+  assert.equal(missing.json.error, 'parse-branch requires --branch <name>');
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('new-branch-id returns a well-formed id via the CLI', () => {
+  const repo = makeRepo();
+  for (const args of [
+    ['branch', 'feature/0000000a-checkout'],
+    ['branch', 'worktree/0000000b-cart'],
+    ['update-ref', 'refs/remotes/origin/feature/0000000c-pay', 'HEAD'],
+  ]) {
+    const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(g.status, 0, g.stderr);
+  }
+  const ids = new Set();
+  // Sampling cannot verify the skip-taken-ids logic; that is pinned deterministically in tests/verbs.test.mjs.
+  for (let i = 0; i < 2; i += 1) {
+    const { code, json } = runCli(repo, 'new-branch-id', '--cwd', repo);
+    assert.equal(code, 0);
+    assert.equal(json.ok, true);
+    assert.match(json.id, /^[0-9a-f]{8}$/);
+    ids.add(json.id);
+  }
+  for (const taken of ['0000000a', '0000000b', '0000000c']) assert.ok(!ids.has(taken), `returned a taken id: ${taken}`);
+  rmSync(repo, { recursive: true, force: true });
+});
+
 function runCliStdin(repo, ...args) {
   const input = args.pop();
   const r = spawnSync('node', [BIN, ...args], { cwd: repo, encoding: 'utf8', input });

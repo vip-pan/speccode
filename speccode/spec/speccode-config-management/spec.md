@@ -49,6 +49,12 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 - **WHEN** 用户开发 feature/pay-ment
 - **THEN** state 文件 MUST 为 `feature__pay-ment.json`,双下划线保证 type 与 slug 分隔无歧义
 
+编号命名的分支同样按 `<type>__<slug>.json` 落文件名,slug 为分支名 `/` 之后的部分:feature 分支 `feature/<编号>-<标题>` → `feature__<编号>-<标题>.json`;子变更分支 `worktree/<父编号>-<标题>` → `worktree__<父编号>-<标题>.json`,其 state 的 `type` 字段 MUST 为 `worktree`(类型枚举在 feature 类型集合之外增加 `worktree`,仅供子变更分支使用)。
+
+#### Scenario: 编号命名的分支落独立的 state 文件
+- **WHEN** feature 分支 `feature/a1b2c3d4-checkout-flow` 及其子变更分支 `worktree/a1b2c3d4-cart` 各自登记 state
+- **THEN** `.speccode/state/branches/` 下 MUST 存在 `feature__a1b2c3d4-checkout-flow.json` 与 `worktree__a1b2c3d4-cart.json`,后者 `type` 为 `worktree` 且通过写入门禁
+
 ### Requirement: 写文件原子性
 
 任何对 `.speccode/config.json` 或 `state/branches/*.json` 的写入 MUST 采用"写临时文件 + `mv` 覆盖"模式,避免半写半旧。

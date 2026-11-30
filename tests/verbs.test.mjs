@@ -6,8 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { CONTRACT_VERSION, MCP_PROTOCOL_VERSIONS } from '../lib/contract.mjs';
-import { VERBS, STDIN_MODE, runVerb, readEngineVersion } from '../lib/verbs.mjs';
+import { VERBS, STDIN_MODE, runVerb, readEngineVersion, usedBranchIds, newBranchId } from '../lib/verbs.mjs';
 import { TOOL_META, EXCLUDED_VERBS } from '../lib/mcp.mjs';
+import { makeRepo } from './helpers/tmprepo.mjs';
 
 const CLI_BIN = fileURLToPath(new URL('../bin/speccode.mjs', import.meta.url));
 const PKG = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
@@ -117,4 +118,83 @@ test('both engine fronts have the node shebang and the executable bit', () => {
     assert.equal(readFileSync(p, 'utf8').split('\n')[0], '#!/usr/bin/env node', `${rel} shebang`);
     assert.ok(statSync(p).mode & 0o111, `${rel} executable`);
   }
+});
+
+test('parse-branch is a pure function of its argument', () => {
+  assert.deepEqual(runVerb('parse-branch', { branch: 'worktree/a1b2c3d4-cart' }), {
+    ok: true, kind: 'sub', type: 'worktree', parentId: 'a1b2c3d4', title: 'cart', slug: 'a1b2c3d4-cart',
+  });
+  assert.equal(runVerb('parse-branch', {}).error, 'parse-branch requires --branch <name>');
+  assert.equal(runVerb('parse-branch', { branch: true }).error, 'parse-branch requires --branch <name>');
+  assert.equal(runVerb('parse-branch', { branch: '' }).error, 'parse-branch requires --branch <name>');
+  assert.equal(runVerb('parse-branch', { branch: 'wip/x' }).ok, false);
+});
+
+test('new-branch-id avoids ids taken by local and remote-tracking branches', () => {
+  const repo = makeRepo();
+  for (const args of [
+    ['branch', 'feature/0000000a-checkout'],
+    ['branch', 'worktree/0000000b-cart'],
+    ['branch', 'feature/legacy-name'],
+    ['update-ref', 'refs/remotes/origin/feature/0000000c-pay', 'HEAD'],
+  ]) {
+    const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(g.status, 0, g.stderr);
+  }
+  const ids = new Set();
+  for (let i = 0; i < 40; i += 1) {
+    const r = runVerb('new-branch-id', { cwd: repo });
+    assert.equal(r.ok, true);
+    assert.match(r.id, /^[0-9a-f]{8}$/);
+    ids.add(r.id);
+  }
+  for (const taken of ['0000000a', '0000000b', '0000000c']) assert.ok(!ids.has(taken), taken);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+// 审查修订补充：上面的抽样用例检验不了「避开已占用编号」(随机编号撞上 3 个值的概率约 3e-8)，
+// 下面这条直接断言 usedBranchIds 的返回值，是确定性的。
+test('usedBranchIds collects ids from local and remote-tracking branches in both numbered forms', () => {
+  const repo = makeRepo();
+  for (const args of [
+    ['branch', 'feature/0000000a-checkout'],
+    ['branch', 'worktree/0000000b-cart'],
+    ['branch', 'feature/legacy-name'],          // legacy name: no id
+    ['branch', 'feature/0000000e'],            // bare id without a title parses as legacy
+    ['branch', 'bugfix/0000000f-fix'],
+    ['branch', 'refactor/00000010-refactor'],
+    ['branch', 'chore/00000011-chore'],
+    ['update-ref', 'refs/remotes/origin/feature/0000000c-pay', 'HEAD'],
+    ['update-ref', 'refs/remotes/upstream/worktree/0000000d-nice', 'HEAD'],
+    ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feature/0000000c-pay'],
+  ]) {
+    const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    assert.equal(g.status, 0, g.stderr);
+  }
+  assert.deepEqual(usedBranchIds(repo), new Set(['0000000a', '0000000b', '0000000c', '0000000d', '0000000f', '00000010', '00000011']));
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('new-branch-id fails closed outside a git repository', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'speccode-nogit-'));
+  const r = runVerb('new-branch-id', { cwd: dir });
+  assert.equal(r.ok, false);
+  assert.equal(typeof r.error, 'string');
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test('parse-branch tool requires branch and new-branch-id tool takes no required argument', () => {
+  assert.deepEqual(TOOL_META['parse-branch'].inputSchema.required, ['branch']);
+  assert.deepEqual(TOOL_META['new-branch-id'].inputSchema.required, []);
+});
+
+test('new-branch-id logic skips taken ids and fails after 20 collisions (injected source)', () => {
+  const taken = new Set(['0000000a']);
+  const seq = [Buffer.from([0, 0, 0, 0x0a]), Buffer.from([0, 0, 0, 0x0b])];
+  assert.deepEqual(newBranchId('unused', { randomBytes: () => seq.shift(), listTaken: () => taken }), { ok: true, id: '0000000b' });
+  let calls = 0;
+  const r = newBranchId('unused', { randomBytes: () => { calls += 1; return Buffer.from([0, 0, 0, 0x0a]); }, listTaken: () => taken });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /20 attempts/);
+  assert.equal(calls, 20);
 });
