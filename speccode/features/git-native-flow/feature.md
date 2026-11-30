@@ -35,7 +35,7 @@
 | remove-knowledge-language | refactor/remove-knowledge-language | — | done | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 存入 hindsight |
 | branch-naming | feature/branch-naming | — | done | 8 位编号命名、解析与校验；只读 verb `parse-branch` / `new-branch-id` 已可用，创建与收尾命令尚未接线 |
 | feature-worktree | feature/feature-worktree | branch-naming | done | creating-feature 成为所有工作类型的入口（编号 feature worktree + 清单文档，预填 `planned` 行）；creating-worktree 改从 feature 切出并翻转预填行，保留旧式父实体路径；exploring 出口一律引导 creating-feature。收尾命令尚未改造——留给 landing |
-| landing | — | feature-worktree | planned | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
+| landing | feature/landing | feature-worktree | in_progress | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
 | testing | — | feature-worktree | planned | 测试分支循环命令、测试 worktree、重建测试分支 |
 | checklist-status | — | landing | planned | 变更记录与确认门禁、三处 status |
 | remove-state-memory | — | checklist-status | planned | 移除 state、reconcile、memory 及对应 verb 和 MCP tool；改 init、reset |
