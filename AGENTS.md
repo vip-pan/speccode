@@ -4,7 +4,7 @@ This file provides guidance to coding agents (Claude Code, Codex, and other CLI 
 
 ## 这个仓库是什么
 
-speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` slash 命令固化「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化 + SDD 方法论(探索/文档/计划/子代理执行/评审)+ hooks/memory」工作流。它管理**双层分支拓扑**:普通需求从 trunk 直接切 `<type>/<slug>` 开发分支(git worktree,一步直达),大需求 opt-in 集成分支 + 父实体;spec 文档(`speccode/`)在所有分支 tracked,随 PR 链路上 trunk。SDD 方法论命令自包含移植自 superpowers(v6.2.0),目标项目零外部依赖。
+speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` slash 命令固化「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化 + SDD 方法论(探索/文档/计划/子代理执行/评审)+ hooks/memory」工作流。它管理**双层分支拓扑**:每个需求一个 feature 分支(git worktree,只放清单文档,不再占用主仓检出的 HEAD),实现全部在从 feature 分支切出的子变更 worktree;spec 文档(`speccode/`)在所有分支 tracked,随 PR 链路上 trunk。SDD 方法论命令自包含移植自 superpowers(v6.2.0),目标项目零外部依赖。
 
 完整设计文档见 `docs/DESIGN.md`(定位、命令快速参考表、双层分支拓扑图、风险 R1-R13)。规格主档在 `speccode/spec/`(capability 目录以该目录现状为准),归档在 `speccode/archive/`。
 
@@ -47,7 +47,7 @@ node skills/subagent-driven-development/scripts/sdd-workspace.mjs speccode/chang
 
 ## 架构:双层分支拓扑 + 代码三层分工,必须理解的分工
 
-speccode 编排的分支拓扑是**双层**:普通需求从 trunk 直接切 `<type>/<slug>` 开发分支(git worktree,一步直达),大需求 opt-in 走集成分支 + 父实体(子分支从集成 head 切出,终局一次 PR 上 trunk)。开发流程由 proposing 定层(Tier 1/2/3)路由后续链路(Tier 1 → applying 手动实现 / Tier 2 → writing-plans + SDD / Tier 3 → 先 brainstorming 再 writing-plans),tier 字段落 proposal.md frontmatter。代码分三层(外加 `references/` 辅助层),改动前先定位属于哪一层——**确定性逻辑绝不写进命令 markdown,一律下沉到 lib**:
+speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`creating-feature` 在 worktree_dir 下建 worktree,分支只维护清单文档 `speccode/features/<编号>-<标题>/feature.md`,不做实现)与子变更分支(`creating-worktree` 在 feature worktree 内从 feature 分支顶端切出,全部实现在这里;单子变更沿用父标题)。creating-feature 不改变任何既有检出的 HEAD(主仓因此可以一直停在 trunk),两个需求可以并行。改造前创建的旧式集成分支(检出在主仓、父实体 state)作为过渡形态继续可用直至收尾。过渡期(state 移除之前)编号 feature 分支仍登记父实体 state(不带 `worktree` 字段),其 worktree 靠「路径在 worktree_dir 下 + 分支名与父实体配对」被对账认领;**收尾命令尚未改造**:`finishing-worktree` 现行正文仍会在主仓 `git checkout <merge_target>`,编号 feature 的子变更要等后续子变更 `landing`(改造 finishing-worktree / finishing-feature)落地后才能收尾。开发流程由 proposing 定层(Tier 1/2/3)路由后续链路(Tier 1 → applying 手动实现 / Tier 2 → writing-plans + SDD / Tier 3 → 先 brainstorming 再 writing-plans),tier 字段落 proposal.md frontmatter。代码分三层(外加 `references/` 辅助层),改动前先定位属于哪一层——**确定性逻辑绝不写进命令 markdown,一律下沉到 lib**:
 
 1. **引擎 lib**(`lib/*.mjs`)—— 15 个经单测的纯逻辑模块(atomic / config / contract / detect / git / hooks / mcp / memory / prtool / reconcile / sanitize / slug / state / timestamp / verbs)。所有 git 操作、JSON 读写、对账、hooks/memory、verb 表与 MCP 协议都在这里。改逻辑改这里,并配套改 `tests/`。
 2. **引擎前端**(`bin/speccode.mjs` CLI 与 `bin/speccode-mcp.mjs` MCP stdio server)—— 两个薄壳,共享 `lib/verbs.mjs` 的 `VERBS` 表(verb 清单以该表为准;`runVerb` 把未知 verb 与 handler 抛错统一为 `{ok:false,error}`)。CLI:读 verb 直接返回;**写 verb 必须走 `--json-stdin`**(`echo '<json>' | speccode write-state --json-stdin`),stdin 由壳按 `STDIN_MODE` 声明读取并注入为 `flags.payload`(`run-hook` 的片段为 `flags.fragment`),handler 自身不读 stdin;非法 JSON 统一 `invalid JSON on stdin` + exit 1。MCP:tools 与 verb 1:1 同名(排除 `plugin-root`),写类 tool 以 `payload` 参数承载同一 JSON,verb 失败映射 `isError` 而非协议错误;协议逻辑在 `lib/mcp.mjs`,`lib/contract.mjs` 的 `CONTRACT_VERSION` 经 `contract-version` verb/tool 与 `initialize.instructions` 自报。两前端入口守卫均为 realpath 比对(兼容 npm bin 符号链接)。
@@ -66,15 +66,15 @@ speccode 编排的分支拓扑是**双层**:普通需求从 trunk 直接切 `<ty
 
 - **裸调与手动调试**:命令正文裸调 `speccode <verb>`(Claude Code 启用本插件时插件 `bin/` 自动进 PATH;其他宿主经 npm 全局安装或 install-shim.sh 提供 PATH);手动终端调试用 `node bin/speccode.mjs <verb> --cwd .`。
 
-- **对账算法**(`reconcile.mjs`)是核心:每个涉及 worktree 的命令(creating-worktree / finishing-worktree / finishing-feature / status 等)入口都跑它,扫 `git worktree list` ↔ `state/branches/`。管辖识别 = **路径识别**:路径位于 `config.worktree_dir`(缺省 `.speccode/worktrees`)之下的 worktree 才归 speccode 管,分支名 / ancestry / `worktree_overrides` 一概不参与(用户手工分支零误伤);orphan = 登记非 completed 的分支在 git 缺失 / worktree_dir 下存在未登记 worktree / `merge_target` 指向分支不存在;`conflicts` 恒 `[]`(输出形状保持兼容,出现即异常);带 `--advance-pr` 时查 PR 状态把 `pr_open` → `completed`。
+- **对账算法**(`reconcile.mjs`)是核心:每个涉及 worktree 的命令(creating-worktree / finishing-worktree / finishing-feature / status 等)入口都跑它(creating-feature 除外:它只新建 worktree,入口不对账),扫 `git worktree list` ↔ `state/branches/`。管辖识别 = **路径识别**:路径位于 `config.worktree_dir`(缺省 `.speccode/worktrees`)之下的 worktree 才归 speccode 管,分支名 / ancestry / `worktree_overrides` 一概不参与(用户手工分支零误伤);orphan = 登记非 completed 的分支在 git 缺失 / worktree_dir 下存在未登记 worktree / `merge_target` 指向分支不存在;`conflicts` 恒 `[]`(输出形状保持兼容,出现即异常);带 `--advance-pr` 时查 PR 状态把 `pr_open` → `completed`。
 
 - **分支状态枚举**:`pending | in_progress | pr_open | completed`(定义在 `state.mjs` 的 `WORKTREE_STATUS`,reconcile/CLI/命令三处用法必须一致;一分支一 state)。
 
-- **worktree 管辖 = 路径识别 ∪ state 登记**:清理与对账只处理「路径位于 `config.worktree_dir` 之下」或「state 有登记」的 worktree,与分支名无关;宿主自建的 worktree 原样保留并说明。开发分支直接以 `<type>/<slug>` 命名,身份锚点是 state 登记而非分支名前缀。
+- **worktree 管辖 = 路径识别 ∪ state 登记**:清理与对账只处理「路径位于 `config.worktree_dir` 之下」或「state 有登记」的 worktree,与分支名无关;宿主自建的 worktree 原样保留并说明。开发分支按下方「命名规则」编号命名(过渡期旧式 `<type>/<slug>` 仍被接受),身份锚点是 state 登记而非分支名前缀。
 
 - **children 仅身份,状态派生**:父实体(`kind:"integration"`)的 `children` 只登记 `{slug}`;**任何命令 MUST NOT 写父实体的 children 状态**——唯一真源是各子分支 state,门禁与 status 渲染实时派生(children 有 slug 无子 state = 计划未开工,渲染 pending);子收尾只写自己的 state、永不写父实体。
 
-- **命名规则**:speccode 管理的分支用编号命名——feature 分支 `<type>/<8 位编号>-<标题>`(`type ∈ {feature,bugfix,refactor,chore}`),子变更分支 `worktree/<父编号>-<标题>`;编号是 8 位小写十六进制,标题匹配 `[a-z0-9]+(-[a-z0-9]+)*`(首尾为字母或数字);父子关系只由分支名里的编号表达。不带编号的 `<type>/<slug>` 是过渡期的旧式命名,解析为 `kind:"legacy"` 并继续被接受,直到在飞的旧分支收尾。state 文件名用 `<type>__<slug>.json`(双下划线分隔;slug = 分支名 `/` 之后的部分),子变更分支 state 的 `type` 为 `worktree`。解析与生成在 `slug.mjs`(`parseBranchName` / `generateBranchId`),经只读 verb `parse-branch` 与 `new-branch-id`(及同名 MCP tool)暴露;创建命令(creating-feature / creating-worktree)接线到新命名是后续子变更的事,在此之前它们仍创建旧式名字。
+- **命名规则**:speccode 管理的分支用编号命名——feature 分支 `<type>/<8 位编号>-<标题>`(`type ∈ {feature,bugfix,refactor,chore}`),子变更分支 `worktree/<父编号>-<标题>`;编号是 8 位小写十六进制,标题匹配 `[a-z0-9]+(-[a-z0-9]+)*`(首尾为字母或数字);父子关系只由分支名里的编号表达。不带编号的 `<type>/<slug>` 是过渡期的旧式命名,解析为 `kind:"legacy"` 并继续被接受,直到在飞的旧分支收尾。state 文件名用 `<type>__<slug>.json`(双下划线分隔;slug = 分支名 `/` 之后的部分),子变更分支 state 的 `type` 为 `worktree`。解析与生成在 `slug.mjs`(`parseBranchName` / `generateBranchId`),经只读 verb `parse-branch` 与 `new-branch-id`(及同名 MCP tool)暴露。`creating-feature` 用 `new-branch-id` 取编号、用 `parse-branch` 校验拼出的分支名(`kind` 必须为 `feature`);`creating-worktree` 的编号路径要求当前检出的分支 `kind` 为 `feature`,拼出 `worktree/<父编号>-<标题>`(`kind` 为 `sub`),只在旧式父实体(分支名 `kind:"legacy"`)下才继续创建 `<type>/<slug>` 子分支。
 
 - **单 PR 直通 trunk(按 merge_target 路由)**:v0.1 的「先 PR→display 合并、再基于 merge commit 建 `<feature>-complete`、剥离文档 `git rm --cached` + `commit --amend`、再 PR→trunk」双 PR 流程与临时收尾分支已移除。v3 起普通需求由 finishing-worktree 按 state 的 `merge_target`(缺省 trunk)直接 PR → trunk;大需求 opt-in 集成分支,子分支本地 squash 汇入,终局 finishing-feature 一次 PR(集成分支 → trunk,children 全 completed 门禁)。阻塞等合并,超时把挂起态写进分支 state 的 `pending_operation`,`--resume` 续跑。
 

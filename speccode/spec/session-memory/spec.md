@@ -68,7 +68,7 @@ memory 写入按模式分两种原子策略:replace 模式 MUST 采用「写临�
 
 ### Requirement: 命令读写时机
 
-以下命令 MUST 在入口读取本分支 memory 恢复上下文、在出口写入经用户确认的决策/进度摘要:proposing、brainstorming、writing-plans、applying、executing-plans、subagent-driven-development、finishing-worktree、finishing-feature、archiving。探索结论的承接 MUST 经 `rename-memory` 原子迁移,宿主 MUST 为 `creating-worktree`(普通需求与集成分支的子需求:slug=topic 命中即迁)与 `creating-feature`(大需求父 topic);分支名直给时按 slug=topic 约定查找 `_exploring/<slug>`,未直给时 MUST 经 `list-memory` 列出既有 topic 供用户选择(或新建/跳过),type 从所选 topic 文件内容推断且推断 MUST NOT 静默生效;`_exploring.md` 的 merge+clear 承接方式 MUST 废除。syncing MUST 入口读。status SHOULD 只读不写;reset 不写 memory 内容,但 MUST 在无 active 分支前提下询问用户是否整体清理 `.speccode/memory/` 目录(按目录粒度,不按分支粒度)。exploring 出口:MUST 先经 `list-memory` 列出既有 topic 供用户选既有或新建(防同名碎片化);结论归属既有分支时 append 到该分支的 memory;无归属时 append 到所选/新建的 `_exploring/<topic>`。
+以下命令 MUST 在入口读取本分支 memory 恢复上下文、在出口写入经用户确认的决策/进度摘要:proposing、brainstorming、writing-plans、applying、executing-plans、subagent-driven-development、finishing-worktree、finishing-feature、archiving。探索结论不再写入 `_exploring/<topic>` 记忆,改由清单文档的概要段承载(见 feature-checklist);`creating-feature` MUST NOT 承接记忆。`rename-memory` 原子迁移 MUST 只保留在 `creating-worktree` 的旧式父实体路径(改造前创建的旧式集成分支):slug=topic 命中即迁,未命中走「无命中」分支;分支名未直给时 MUST 向用户询问(给出选项与推荐项),MUST NOT 经 `list-memory` 列 topic 供选——exploring 已不再写 topic 记忆;编号父实体路径下 MUST NOT 执行承接;`_exploring.md` 的 merge+clear 承接方式 MUST 废除。syncing MUST 入口读。status SHOULD 只读不写;reset 不写 memory 内容,但 MUST 在无 active 分支前提下询问用户是否整体清理 `.speccode/memory/` 目录(按目录粒度,不按分支粒度)。exploring 出口:MUST NOT 写 memory(结论随 creating-feature 写入清单概要段)。
 
 #### Scenario: 入口读恢复上下文
 - **WHEN** 用户在新会话中对既有分支执行 proposing
@@ -79,20 +79,20 @@ memory 写入按模式分两种原子策略:replace 模式 MUST 采用「写临�
 - **THEN** MUST 入口 read-memory 恢复上下文、出口 append 决策/进度摘要(实现进度、勾选完成情况、回写记录)
 
 #### Scenario: creating-worktree 经 rename 承接
-- **WHEN** creating-worktree 以直给分支名 `feature/payment-rework` 执行,且 `_exploring/payment-rework` 存在记忆文件
-- **THEN** 命令 MUST 经 rename-memory 将其承接为该分支的记忆文件,MUST NOT 将其他 topic 的内容迁入骨架
+- **WHEN** creating-worktree 在旧式父实体路径下以直给分支名 `feature/payment-rework` 执行,且 `_exploring/payment-rework` 存在记忆文件
+- **THEN** 命令 MUST 经 rename-memory 将其承接为该分支的记忆文件,MUST NOT 将其他 topic 的内容迁入骨架;编号父实体路径下 MUST NOT 执行承接
 
-#### Scenario: creating-feature 承接父 topic
-- **WHEN** 大需求经 creating-feature 创建集成分支 `feature/mkt-req`,且 `_exploring/mkt-req` 存在记忆文件(拆分决策所在)
-- **THEN** 命令 MUST 经 rename-memory 承接为父实体的记忆文件;子需求各自的探索 topic MUST 留待对应 creating-worktree 承接
+#### Scenario: creating-feature 不承接记忆
+- **WHEN** 经 creating-feature 创建 feature 分支,且主仓存在 `_exploring/<topic>` 记忆文件
+- **THEN** 命令 MUST NOT 调用 rename-memory,也 MUST NOT 写分支记忆;探索结论 MUST 写入清单文档的概要段
 
-#### Scenario: 无命中时骨架填无
-- **WHEN** creating-worktree 执行时不存在与 slug 同名的 topic 键
+#### Scenario: 旧式路径无命中时骨架填无
+- **WHEN** creating-worktree 在旧式父实体路径下执行时不存在与 slug 同名的 topic 键
 - **THEN** memory 骨架的 exploring 结论段 MUST 填「无」,MUST NOT 扫描或迁移任何其他 topic 文件
 
-#### Scenario: exploring 出口先列 topic
-- **WHEN** exploring 结束且结论无既有分支归属
-- **THEN** 命令 MUST 先 list-memory 展示既有 topic 清单,经用户选择既有 topic 或确认新建 topic 后,才 append 到对应 `_exploring/<topic>` 文件
+#### Scenario: exploring 出口不写记忆
+- **WHEN** exploring 结束并完成形态确认
+- **THEN** 命令 MUST NOT 调用 write-memory 或 list-memory;结论只留在会话上下文
 
 #### Scenario: reset 按目录粒度清理
 - **WHEN** 用户执行 reset 且无 active 分支
@@ -130,18 +130,18 @@ memory 写入按模式分两种原子策略:replace 模式 MUST 采用「写临�
 
 记忆进入分支 SHALL 是创建事务的一部分,**先建后移**:命令层 MUST NOT 在 worktree/feature 尚未创建时预先移动记忆。
 
-- `creating-worktree`:worktree add → write state → **move 记忆**(`rename-memory --branch _exploring/<topic> --to <branch>`)。move 失败的最坏结果是 topic 记忆原地保留于主仓(续探无损),MUST NOT 回滚已创建的 worktree;move 的三种先在状态(源不存在 / 目标已存在 / 用户拒绝承接)MUST 分别走「骨架 replace『无』」「报告跳过、骨架增量维护」「原地保留」既有语义,事务化不改变它们的分支契约。
-- `creating-feature`:`git checkout -b` + push → write 父实体 state → **move 主记忆**(target 为父分支,无 worktree,即主仓内 rename)。大需求主记忆留主仓;每个子需求的探索 → 子 worktree 记忆事务与普通需求同构。
-- 用户在形态确认时拒绝建 worktree/feature:topic 记忆 MUST 原地保留于主仓(续探与分期 topic 语义不变),主干 git 零痕迹。
+- `creating-worktree`(仅旧式父实体路径;编号父实体路径不移动记忆):worktree add → write state → **move 记忆**(`rename-memory --branch _exploring/<topic> --to <branch>`)。move 失败的最坏结果是 topic 记忆原地保留于主仓(续探无损),MUST NOT 回滚已创建的 worktree;move 的两种先在状态(源不存在 / 目标已存在)MUST 分别走「骨架 replace『无』」「报告跳过、骨架增量维护」既有语义,事务化不改变它们的分支契约(用户拒绝承接一态已随 topic 列表选择的取消而不再出现)。
+- `creating-feature`:不移动任何记忆(编号命名下 slug ≠ topic,承接永远命不中);创建事务为 worktree add → 提交清单文档 → write 父实体 state。
+- 用户在形态确认时拒绝建 worktree/feature:主干 git 零痕迹,结论留在会话上下文;旧式父实体路径下既有的 topic 记忆 MUST 原地保留于主仓(续探无损)。
 
-#### Scenario: worktree 承接事务序
-- **WHEN** exploring 结论在 `_exploring/<topic>`,用户确认建 worktree
+#### Scenario: 旧式路径 worktree 承接事务序
+- **WHEN** 旧式父实体路径下 `_exploring/<topic>` 存在记忆,用户确认建 worktree
 - **THEN** 命令先完成 worktree add 与 state 登记,再执行 rename-memory;成功后主仓无该 topic 文件、新 worktree 的 memory 目录有 `<type>__<slug>.md`
 
-#### Scenario: 拒建原地保留
-- **WHEN** 用户在形态确认选择不建分支
-- **THEN** `_exploring__<topic>.md` MUST 仍在主仓,后续会话可续探或再承接
+#### Scenario: 拒建不留痕迹
+- **WHEN** 用户在形态确认选择不建 feature
+- **THEN** 主干 git 与 `.speccode/memory/` MUST 零新增;结论留在会话上下文供续探
 
-#### Scenario: feature 主记忆事务
-- **WHEN** exploring 结论确认建 feature(大需求)
-- **THEN** 主记忆经 rename 落主仓 `feature__<父slug>.md`;子需求各自的 worktree 记忆独立生灭,父主记忆由 finishing-feature purge
+#### Scenario: feature 创建不产生主记忆
+- **WHEN** 经 creating-feature 创建 feature
+- **THEN** MUST NOT 产生父主记忆;改造前既有的旧式父实体主记忆仍由 finishing-feature purge

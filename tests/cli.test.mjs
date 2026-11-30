@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, mkdirSync, realpathSync, writeFileSync, readFileSync, mkdtempSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { makeRepo, commitFile } from './helpers/tmprepo.mjs';
@@ -869,9 +869,13 @@ test('skills 宿主中立守卫:无宿主专属 token、无 speccode.mjs 调用�
     .map((f) => String(f))
     .filter((f) => f.endsWith('SKILL.md'));
   assert.ok(files.length >= 22, `expected >=22 SKILL.md, found ${files.length}`);
+  // every markdown file a skill ships is scanned too (templates such as feature-template.md), not only SKILL.md
+  const skillMd = readdirSync(skillsDir, { recursive: true })
+    .map((f) => String(f))
+    .filter((f) => f.endsWith('.md'));
   const refDir = join(__dirname, '..', 'references');
   const refFiles = readdirSync(refDir).filter((f) => f.endsWith('.md'));
-  for (const rel of [...files.map((f) => `skills/${f}`), ...refFiles.map((f) => `references/${f}`)]) {
+  for (const rel of [...skillMd.map((f) => `skills/${f}`), ...refFiles.map((f) => `references/${f}`)]) {
     const md = readFileSync(join(__dirname, '..', rel), 'utf8');
     for (const token of ['AskUserQuestion', 'CLAUDE_PLUGIN_ROOT', 'general-purpose', 'subagent_type', 'TodoWrite']) {
       assert.ok(!md.includes(token), `${rel} 不得残留宿主专属 token: ${token}`);
@@ -882,9 +886,11 @@ test('skills 宿主中立守卫:无宿主专属 token、无 speccode.mjs 调用�
 
 test('skills 交互语言守卫:无「全程中文交互」硬指令', () => {
   const skillsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills');
-  for (const name of readdirSync(skillsDir).sort()) {
-    const md = readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8');
-    assert.ok(!/全程用?中文/.test(md), `skills/${name}/SKILL.md 不得残留钉死交互语言的硬指令(含变体措辞)`);
+  // every markdown file a skill ships (templates included), not only SKILL.md
+  const files = readdirSync(skillsDir, { recursive: true }).map(String).filter((f) => f.endsWith('.md'));
+  for (const rel of files) {
+    const md = readFileSync(join(skillsDir, rel), 'utf8');
+    assert.ok(!/全程用?中文/.test(md), `skills/${rel} 不得残留钉死交互语言的硬指令(含变体措辞)`);
   }
 });
 
@@ -1200,5 +1206,312 @@ test('detect-code-intel-tools verb no longer exists; retired config keys read cl
   const lint = runCli(repo, 'lint-state', '--cwd', repo);
   assert.equal(lint.code, 0);
   assert.deepEqual(lint.json.config.warnings, []);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+// Prose guard helper: drop the frontmatter, the lite anchor block and the guardrail lines that
+// only PROHIBIT something, so a "MUST NOT do X" guardrail does not count as an instruction to
+// do X. A line counts as a guardrail when a prohibition opens it (optionally after a list
+// marker, bold marks or a short lead-in such as "创建时"); a sentence that merely contains
+// "MUST NOT" further on is kept. The drop is by WHOLE LINE: a retired instruction appended to a
+// line that opens with a prohibition phrase is invisible to every gone-list (a known limit).
+// "不要" also matches "不要求" (no skill line is affected today).
+function proseOf(md) {
+  return md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '')
+    .split('\n').filter((l) => !/^(\s*[-*\d.]+\s*)?(\*\*)?[^，。;；(]{0,6}(\*\*)?\s*(MUST NOT|不调用|不写记忆|不要)/.test(l)).join('\n');
+}
+
+test('creating-feature ships the checklist template with its five sections', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
+  const h2 = tpl.split('\n').filter((l) => l.startsWith('## ')).map((l) => l.slice(3));
+  assert.deepEqual(h2, ['概要', '约定', '子变更状态表', '留给 proposing 的细节', '变更记录']);
+  for (const key of ['**目标**', '**动机**', '**范围**', '**不做**']) assert.ok(tpl.includes(`- ${key}:`), `template must carry the summary bullet ${key}`);
+  assert.ok(tpl.includes('| 子变更 | 分支 | 依赖 | 状态 | 说明 |'), 'template must carry the sub-change table header');
+  // assert on the vocabulary line itself, so a word cannot vanish from it while surviving elsewhere
+  const vocab = tpl.split('\n').find((l) => l.startsWith('状态取值:'));
+  assert.ok(vocab, 'template must carry the 状态取值: line');
+  for (const s of ['planned', 'in_progress', 'testing', 'done', 'cancelled']) assert.ok(vocab.includes(s), `the 状态取值 line must define the status word ${s}`);
+});
+
+test('creating-feature no longer checks out, pushes or adopts memory; it uses the numbered-name verbs', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const md = readFileSync(join(skillsDir, 'creating-feature', 'SKILL.md'), 'utf8');
+  const prose = proseOf(md);
+  for (const gone of ['git checkout -b', 'git push', 'rename-memory', 'list-memory', 'write-memory', '`_exploring/']) {
+    assert.ok(!prose.includes(gone), `creating-feature must not instruct retired behaviour: ${gone}`);
+  }
+  for (const kept of ['speccode new-branch-id --cwd .', 'speccode parse-branch --cwd . --branch', 'speccode default-branch --cwd .', 'speccode resolve-worktree-dir --cwd .',
+    'git -C <主仓根> worktree add', '否则取 `<主仓根>/<worktree_dir>/<分支名>`', '**预填子变更状态表**', '| — | — | planned |',
+    'feature-template.md', 'speccode/features/', 'kind: "integration"', 'MUST NOT 含 worktree 字段', 'onFeatureCreated', '不要求当前检出在']) {
+    assert.ok(prose.includes(kept), `creating-feature must say: ${kept}`);
+  }
+});
+
+test('creating-worktree routes numbered features to worktree/<id>-<title> and keeps the legacy parent path', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const md = readFileSync(join(skillsDir, 'creating-worktree', 'SKILL.md'), 'utf8');
+  const prose = proseOf(md);
+  for (const kept of ['## 判定路径', '## 编号路径', '## 旧式路径', '`kind` 为 `feature`', '`kind` 必须为 `sub`', '`kind: "legacy"`',
+    'type: "worktree"', '单子变更的 feature 这一行即父标题', 'MUST NOT 询问', 'MUST NOT 自行挑一个', 'MUST NOT 静默取 `<父标题>`', '子变更状态表', 'in_progress', 'rename-memory --cwd . --branch _exploring/<slug>',
+    'git -C <主仓根> worktree add', '否则取 `<主仓根>/<worktree_dir>/…`', 'git -C <feature worktree 根> add', 'git -C <主仓根> add',
+    '请先 `/speccode:creating-feature`', 'MUST NOT 从 trunk 直接切出', 'MUST NOT 走旧式路径、MUST NOT 创建任何分支', '清单只在 feature worktree 里修改;从子变更 worktree 运行本命令一律报错退出']) {
+    assert.ok(prose.includes(kept), `creating-worktree must say: ${kept}`);
+  }
+  const numbered = prose.slice(prose.indexOf('## 编号路径'), prose.indexOf('## 旧式路径'));
+  assert.ok(!numbered.includes('rename-memory'), 'the numbered path must not adopt memory');
+  assert.ok(!numbered.includes('list-memory'), 'the numbered path must not list memory topics');
+});
+
+test('exploring hands conclusions to the checklist and routes every shape to creating-feature', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const md = readFileSync(join(skillsDir, 'exploring', 'SKILL.md'), 'utf8');
+  const body = proseOf(md);
+  for (const gone of ['write-memory', 'list-memory', '_exploring/']) {
+    assert.ok(!body.includes(gone), `exploring body must not mention memory writing any more: ${gone}`);
+  }
+  for (const kept of ['三种形态一律引导 `/speccode:creating-feature`', '整理结论交给清单', '目标**:', '动机**:', '范围**:', '不做**:', '代码智能工具',
+    'speccode run-hook --cwd . --event onExplored', '先交给用户确认', '且首尾为字母或数字']) {
+    assert.ok(body.includes(kept), `exploring must say: ${kept}`);
+  }
+  assert.ok(!body.includes('单普通需求**(引导 `/speccode:creating-worktree`)'), 'the single-change shape must not skip creating-feature');
+});
+
+// Per-site anchoring guard. The kept lists above only ask whether a phrase occurs somewhere, so
+// a single command site can regress while the phrase survives elsewhere (e.g. in the sentence
+// that explains the rule). This test counts the worktree-add sites and pins whole command lines.
+test('creation commands anchor every git call that takes a path', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const cf = readFileSync(join(skillsDir, 'creating-feature', 'SKILL.md'), 'utf8');
+  const cw = readFileSync(join(skillsDir, 'creating-worktree', 'SKILL.md'), 'utf8');
+  const count = (md, s) => md.split(s).length - 1;
+  // creating-feature: one explanatory sentence + one command site; creating-worktree: one explanatory sentence + two command sites
+  assert.equal(count(cf, '`git -C <主仓根> worktree add'), 2, 'creating-feature: a command site lost `git -C <主仓根>`');
+  assert.equal(count(cw, '`git -C <主仓根> worktree add'), 3, 'creating-worktree: a command site lost `git -C <主仓根>`');
+  for (const [name, md, line] of [
+    // creating-feature: checklist write-back, both lines path-limited
+    ['creating-feature', cf, 'git -C <worktree 路径> add speccode/features/<分支名 / 之后的部分>/feature.md'],
+    ['creating-feature', cf, 'git -C <worktree 路径> commit -m "docs(speccode): feature <分支名 / 之后的部分> - checklist" -- speccode/features/<分支名 / 之后的部分>/feature.md'],
+    ['creating-feature', cf, '追加一行 `| <编号>-<子标题> | — | — | planned |'],
+    ['creating-feature', cf, '子标题只含 `[a-z0-9-]` 且首尾为字母或数字,不合法的先请用户改'],
+    ['creating-feature', cf, '只有一个子变更时照旧写这一行,标题取本需求的标题(单子变更复制父标题)'],
+    ['creating-feature', cf, '素材里没有列出任何子变更时不预填,表保持为空'],
+    ['creating-feature', cf, '`kind` 必须为 `feature`'],
+    ['creating-feature', cf, '<type>/<id>-<标题>'],
+    ['creating-feature', cf, 'kind: "integration", children: [], status: "in_progress", created_at, initial_branch: <主干>}'],
+    // creating-worktree, numbered path: the checklist is located and read before the title is decided
+    ['creating-worktree', cw, '`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`'],
+    ['creating-worktree', cw, '清单文件是 `<feature worktree 根>/speccode/features/<父编号>-<父标题>/feature.md`;文件不存在 → 报错'],
+    ['creating-worktree', cw, '恰有一个 `planned` 行(不论是否还有已开工的行)'],
+    ['creating-worktree', cw, '一个也没有但表非空(计划内的子变更都已开工,再加的是计划外的)'],
+    ['creating-worktree', cw, '→ 向用户询问新子变更的标题(给出选项与推荐项),MUST NOT 静默取 `<父标题>`'],
+    ['creating-worktree', cw, '有两个及以上 `planned` 行 → 向用户提问列出这些行供选'],
+    ['creating-worktree', cw, '行以「子变更」列定位:子变更列等于 `<父编号>-<标题>` 的行即本子变更的行'],
+    ['creating-worktree', cw, '已有(它是 `planned` 行)→ 把状态改成 `in_progress`、把分支列填上 `<分支名>`'],
+    ['creating-worktree', cw, 'git -C <feature worktree 根> add speccode/features/<父编号>-<父标题>/feature.md'],
+    ['creating-worktree', cw, 'git -C <feature worktree 根> commit -m "docs(speccode): checklist <父编号>-<父标题> - start <父编号>-<标题>" -- speccode/features/<父编号>-<父标题>/feature.md'],
+    ['creating-worktree', cw, 'merge_target: <feature 分支名>, status: "in_progress", created_at, initial_branch: <feature 分支名>}'],
+    ['creating-worktree', cw, 'worktree: <新 worktree 的绝对路径>'],
+    ['creating-worktree', cw, '编辑步骤 2 的清单文件的「子变更状态表」'],
+    // creating-worktree, legacy path: checkout verified first, write-back path-limited
+    ['creating-worktree', cw, '`<主仓根>` 的检出在 `<父实体分支>` 上'],
+    ['creating-worktree', cw, 'git -C <主仓根> add speccode/features/<父 slug>/feature.md'],
+    ['creating-worktree', cw, 'git -C <主仓根> commit -m "docs(speccode): checklist <父 slug> - start <slug>" -- speccode/features/<父 slug>/feature.md'],
+  ]) assert.ok(md.includes(line), `${name} must carry: ${line}`);
+});
+
+// End-to-end rehearsals against a real temporary repository and the real engine. They verify
+// the state that results when the skills' steps are carried out (worktrees, checklist, state
+// files, reconcile): the verb calls are real; the git commands are the rehearsals' own (absolute
+// worktree_dir, plain add), not read from the skill text — the anchoring rule (-C <主仓根>) is
+// rehearsed separately by the two "relative worktree_dir" cases at the end.
+function sh(cwd, ...args) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
+  return r.stdout.trim();
+}
+
+test('numbered path: creating-feature then creating-worktree produce claimed worktrees, a checklist row and a worktree-typed state', () => {
+  const repo = realpathSync(makeRepo());
+  const wtDir = join(repo, '.speccode', 'worktrees');
+  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
+    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: wtDir,
+  })).code, 0);
+
+  // creating-feature: id, name, validation, worktree cut from the trunk, checklist commit, parent state
+  const id = runCli(repo, 'new-branch-id', '--cwd', repo).json.id;
+  assert.match(id, /^[0-9a-f]{8}$/);
+  const feature = `feature/${id}-checkout-flow`;
+  const parsed = runCli(repo, 'parse-branch', '--cwd', repo, '--branch', feature).json;
+  assert.equal(parsed.kind, 'feature');
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  sh(repo, 'worktree', 'add', join(wtDir, feature), '-b', feature, trunk);
+  const featureWt = join(wtDir, feature);
+  const slug = `${id}-checkout-flow`;
+  const skillsDir = join(__dirname, '..', 'skills');
+  const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
+  mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
+  writeFileSync(join(featureWt, 'speccode', 'features', slug, 'feature.md'), tpl.replace('<分支名 / 之后的部分>', slug));
+  sh(featureWt, 'add', 'speccode/features');
+  sh(featureWt, 'commit', '-m', `docs(speccode): feature ${slug} - checklist`);
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
+    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
+    created_at: '2026-11-30T03:00:00.000Z', initial_branch: trunk,
+  })).code, 0);
+  let rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.deepEqual(rec.orphans, [], 'the feature worktree is claimed by its parent state');
+
+  // creating-worktree, numbered path: a single sub-change copies the parent title without asking
+  const sub = `worktree/${id}-checkout-flow`;
+  assert.equal(runCli(featureWt, 'parse-branch', '--cwd', featureWt, '--branch', feature).json.kind, 'feature', 'path decision keys off the checked-out branch');
+  assert.equal(runCli(featureWt, 'parse-branch', '--cwd', featureWt, '--branch', sub).json.kind, 'sub');
+  sh(featureWt, 'worktree', 'add', join(wtDir, 'worktree', slug), '-b', sub, feature);
+  const subWt = join(wtDir, 'worktree', slug);
+  const checklistPath = join(featureWt, 'speccode', 'features', slug, 'feature.md');
+  let checklist = readFileSync(checklistPath, 'utf8');
+  const tableHead = '| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|';
+  assert.ok(checklist.includes(tableHead));
+  checklist = checklist.replace(tableHead, `${tableHead}\n| ${slug} | ${sub} | — | in_progress | 待补充 |`);
+  writeFileSync(checklistPath, checklist);
+  sh(featureWt, 'add', 'speccode/features');
+  sh(featureWt, 'commit', '-m', `docs(speccode): checklist ${slug} - start ${slug}`);
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', sub, '--json-stdin', JSON.stringify({
+    branch: sub, type: 'worktree', worktree: subWt, merge_target: feature, status: 'in_progress',
+    created_at: '2026-11-30T03:01:00.000Z', initial_branch: feature,
+  })).code, 0);
+  const lintSub = runCli(repo, 'lint-state', '--cwd', repo).json;
+  const subState = lintSub.states.find((s) => s.branch === sub);
+  assert.ok(subState, 'the sub-change state is readable');
+  assert.deepEqual(subState.warnings, [], 'a worktree-typed state passes the shape lint without warnings');
+  const parent = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', `feature__${slug}.json`), 'utf8'));
+  assert.deepEqual(parent.children, []);
+  parent.children.push({ slug });
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify(parent)).code, 0);
+  // read the state back from disk: the write gate must not have added or kept a worktree field on a parent entity
+  const onDisk = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', `feature__${slug}.json`), 'utf8'));
+  assert.equal('worktree' in onDisk, false, 'the parent entity written to disk must not carry a worktree field');
+
+  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.deepEqual(rec.orphans, []);
+  assert.deepEqual(rec.features.map((f) => f.branch).sort(), [feature, sub].sort());
+  // the sub-change worktree was cut from the feature tip before the row was written, so it
+  // carries the checklist document without the row; the feature branch has the row
+  assert.ok(existsSync(join(subWt, 'speccode', 'features', slug, 'feature.md')), 'the sub-change worktree inherits the checklist document from the feature branch');
+  assert.ok(sh(featureWt, 'show', `${feature}:speccode/features/${slug}/feature.md`).includes(`| ${slug} | ${sub} | — | in_progress |`), 'the checklist row is committed on the feature branch');
+  assert.equal(sh(subWt, 'rev-parse', '--abbrev-ref', 'HEAD'), sub);
+
+  // negative control: drop the parent state and the feature worktree becomes an orphan
+  assert.equal(runCli(repo, 'delete-state', '--cwd', repo, '--branch', feature).code, 0);
+  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.deepEqual(rec.orphans, [featureWt]);
+  for (const w of [subWt, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('legacy path: a legacy integration parent still gets <type>/<slug> sub-branches and a checklist row when a checklist exists', () => {
+  const repo = realpathSync(makeRepo());
+  const wtDir = join(repo, '.speccode', 'worktrees');
+  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
+    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: wtDir,
+  })).code, 0);
+  const parentBranch = 'feature/git-native-flow';
+  assert.equal(runCli(repo, 'parse-branch', '--cwd', repo, '--branch', parentBranch).json.kind, 'legacy');
+  sh(repo, 'checkout', '-q', '-b', parentBranch);
+  commitFile(repo, 'speccode/features/git-native-flow/feature.md', '# feature/git-native-flow — 清单文档\n\n## 子变更状态表\n\n| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|\n', 'checklist');
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', parentBranch, '--json-stdin', JSON.stringify({
+    branch: parentBranch, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
+    created_at: '2026-11-29T10:17:03.515Z', initial_branch: 'master',
+  })).code, 0);
+  // path decision: the checked-out branch is legacy, so the parent comes from state
+  const rec0 = runCli(repo, 'reconcile', '--cwd', repo).json;
+  const parents = rec0.features.filter((f) => f.kind === 'integration' && runCli(repo, 'parse-branch', '--cwd', repo, '--branch', f.branch).json.kind === 'legacy');
+  assert.deepEqual(parents.map((p) => p.branch), [parentBranch]);
+  // and the engine classifies a sub-change branch as kind sub — its routing away from the
+  // legacy path is prose, pinned by the creating-worktree guard above
+  assert.equal(runCli(repo, 'parse-branch', '--cwd', repo, '--branch', 'worktree/a1b2c3d4-cart').json.kind, 'sub');
+
+  const subBranch = 'feature/landing';
+  const subWt = join(wtDir, subBranch);
+  sh(repo, 'worktree', 'add', subWt, '-b', subBranch, parentBranch);
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', subBranch, '--json-stdin', JSON.stringify({
+    branch: subBranch, type: 'feature', worktree: subWt, merge_target: parentBranch, status: 'in_progress',
+    created_at: '2026-11-30T03:02:00.000Z', initial_branch: parentBranch,
+  })).code, 0);
+  const parent = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', 'feature__git-native-flow.json'), 'utf8'));
+  parent.children.push({ slug: 'landing' });
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', parentBranch, '--json-stdin', JSON.stringify(parent)).code, 0);
+  // the legacy write-back first verifies the main checkout is on the parent-entity branch
+  assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), parentBranch, 'the main checkout is on the parent-entity branch');
+  commitFile(repo, 'speccode/features/git-native-flow/feature.md', `# feature/git-native-flow — 清单文档\n\n## 子变更状态表\n\n| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|\n| landing | ${subBranch} | — | in_progress | 待补充 |\n`, 'docs(speccode): checklist git-native-flow - start landing');
+
+  const rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.deepEqual(rec.orphans, []);
+  const child = rec.features.find((f) => f.branch === subBranch);
+  assert.equal(child.merge_target, parentBranch);
+  assert.equal(child.type, 'feature', 'the legacy path keeps the legacy type, not worktree');
+  // the row was committed on the parent branch after the worktree was cut: the parent has
+  // it now, and the sub-change worktree sees it on its next sync with the parent
+  assert.ok(sh(repo, 'show', `${parentBranch}:speccode/features/git-native-flow/feature.md`).includes(`| landing | ${subBranch} | — | in_progress |`), 'the checklist row is committed on the parent branch');
+  sh(repo, 'worktree', 'remove', '--force', subWt);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('a relative worktree_dir anchored at the main repo root keeps the worktree inside the managed directory from any cwd', () => {
+  // Regression guard for the anchoring rule: worktree_dir is repo-root-relative by contract,
+  // but `git worktree add` resolves a relative path against the cwd. creating-feature therefore
+  // runs `git -C <主仓根> worktree add …`. This case replays that command from a subdirectory of
+  // the main checkout; the plain form would land under the cwd and be invisible to reconcile.
+  const repo = realpathSync(makeRepo());
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
+    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
+  })).code, 0);
+  const dir = runCli(repo, 'resolve-worktree-dir', '--cwd', repo).json.dir;
+  assert.equal(dir, '.speccode/worktrees', 'the verb returns the relative value verbatim');
+  const mainRoot = dirname(sh(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  assert.equal(mainRoot, repo);
+  const feature = 'feature/a1b2c3d4-checkout-flow';
+  mkdirSync(join(repo, 'sub', 'deeper'), { recursive: true });
+  const cwd = join(repo, 'sub', 'deeper');
+  // the anchored form creating-feature prescribes, run from the subdirectory (sh asserts the exit status)
+  sh(cwd, '-C', mainRoot, 'worktree', 'add', join(dir, feature), '-b', feature, trunk);
+  assert.ok(existsSync(join(repo, '.speccode', 'worktrees', feature, 'README.md')), 'the worktree lives under <main root>/<worktree_dir>');
+  assert.ok(!existsSync(join(cwd, '.speccode')), 'nothing is created under the cwd');
+  // with the parent state registered the worktree is claimed (not an orphan) from either cwd
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
+    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
+    created_at: '2026-11-30T04:00:00.000Z', initial_branch: trunk,
+  })).code, 0);
+  assert.deepEqual(runCli(repo, 'reconcile', '--cwd', repo).json.orphans, [], 'claimed from the main root');
+  assert.deepEqual(runCli(cwd, 'reconcile', '--cwd', cwd).json.orphans, [], 'and from the subdirectory');
+  sh(repo, 'worktree', 'remove', '--force', join(repo, '.speccode', 'worktrees', feature));
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('the numbered site of creating-worktree keeps the sub-change inside the managed directory from a subdirectory of the feature worktree', () => {
+  // Regression guard for creating-worktree's own anchoring. Without -C <主仓根>, run from inside
+  // the feature worktree with a relative worktree_dir, the sub-change worktree is nested INSIDE
+  // the feature worktree — outside reconcile's managed root — and nothing turns red.
+  const repo = realpathSync(makeRepo());
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
+    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
+  })).code, 0);
+  const mainRoot = dirname(sh(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  const feature = 'feature/a1b2c3d4-checkout-flow';
+  sh(repo, '-C', mainRoot, 'worktree', 'add', '.speccode/worktrees/feature/a1b2c3d4-checkout-flow', '-b', feature, trunk);
+  const featureWt = join(repo, '.speccode', 'worktrees', feature);
+  const sub = 'worktree/a1b2c3d4-cart';
+  // creating-worktree's step 5, run from a SUBDIRECTORY of the feature worktree
+  const cwd = join(featureWt, 'deeper');
+  mkdirSync(cwd);
+  sh(cwd, '-C', mainRoot, 'worktree', 'add', '.speccode/worktrees/worktree/a1b2c3d4-cart', '-b', sub, feature);
+  const listed = sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice('worktree '.length));
+  const subPath = listed.find((x) => realpathSync(x).includes(`${sep}.speccode${sep}worktrees${sep}worktree${sep}`));
+  assert.ok(subPath, 'the sub-change worktree is listed');
+  assert.ok(realpathSync(subPath).startsWith(join(repo, '.speccode', 'worktrees', 'worktree') + sep), 'it lives under <main root>/<worktree_dir>/worktree');
+  assert.ok(!realpathSync(subPath).startsWith(realpathSync(featureWt) + sep), 'it is NOT nested inside the feature worktree');
+  assert.ok(!existsSync(join(featureWt, '.speccode')), 'nothing was created inside the feature worktree');
+  for (const w of [subPath, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
   rmSync(repo, { recursive: true, force: true });
 });

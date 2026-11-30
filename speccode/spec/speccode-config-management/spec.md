@@ -55,6 +55,12 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 - **WHEN** feature 分支 `feature/a1b2c3d4-checkout-flow` 及其子变更分支 `worktree/a1b2c3d4-cart` 各自登记 state
 - **THEN** `.speccode/state/branches/` 下 MUST 存在 `feature__a1b2c3d4-checkout-flow.json` 与 `worktree__a1b2c3d4-cart.json`,后者 `type` 为 `worktree` 且通过写入门禁
 
+过渡期(移除 state 之前),编号 feature 分支 MUST 同样登记父实体 state:文件 `feature__<编号>-<标题>.json`,`kind: "integration"`,`children` 登记各子变更 `{slug}`(slug 为 `<父编号>-<子标题>`),MUST NOT 含 `worktree`(其 worktree 经路径识别与分支名配对纳入管辖)。
+
+#### Scenario: 编号 feature 的父实体 state
+- **WHEN** 经 creating-feature 创建 `feature/a1b2c3d4-checkout-flow`,随后创建子变更 `worktree/a1b2c3d4-cart`
+- **THEN** `feature__a1b2c3d4-checkout-flow.json` MUST 含 `kind: "integration"` 与 `children: [{slug: "a1b2c3d4-cart"}]`,且 MUST NOT 含 `worktree` 字段
+
 ### Requirement: 写文件原子性
 
 任何对 `.speccode/config.json` 或 `state/branches/*.json` 的写入 MUST 采用"写临时文件 + `mv` 覆盖"模式,避免半写半旧。
@@ -99,7 +105,7 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 
 ### Requirement: 对账算法
 
-每个涉及分支的命令(`/speccode:creating-worktree`、`/speccode:finishing-worktree`、`/speccode:finishing-feature`、`/speccode:status`)开头 MUST 执行「state ↔ git」对账,扫描 `git worktree list --porcelain` 与 `state/branches/*.json`,自动补齐/标记不一致项,并推进 `pr_open` 的分支。管辖识别 MUST 为路径识别:路径位于 `config.worktree_dir` 之下的 worktree 为 speccode 管辖;worktree_dir 缺失时 MUST 回退默认值 `".speccode/worktrees"`(相对路径按仓库根解析;与 `resolve-worktree-dir` 的缺省同源单常量),对账 MUST NOT 因 config 缺失而失败。分支名前缀与 ancestry 判定 MUST NOT 参与识别(v3 中 worktree↔state 为 1:1);父实体(无 worktree 的集成分支)MUST 由 state 侧识别。
+每个涉及分支的命令(`/speccode:creating-worktree`、`/speccode:finishing-worktree`、`/speccode:finishing-feature`、`/speccode:status`)开头 MUST 执行「state ↔ git」对账,扫描 `git worktree list --porcelain` 与 `state/branches/*.json`,自动补齐/标记不一致项,并推进 `pr_open` 的分支。管辖识别 MUST 为路径识别:路径位于 `config.worktree_dir` 之下的 worktree 为 speccode 管辖;worktree_dir 缺失时 MUST 回退默认值 `".speccode/worktrees"`(相对路径按仓库根解析;与 `resolve-worktree-dir` 的缺省同源单常量),对账 MUST NOT 因 config 缺失而失败。分支名前缀与 ancestry 判定 MUST NOT 参与识别(v3 中 worktree↔state 为 1:1);父实体 MUST 由 state 侧识别:旧式集成分支无 worktree;编号 feature 检出在 worktree_dir 下的 worktree 里,此时该 worktree 与父实体 state 按分支名配对。
 
 #### Scenario: worktree 在 git 中但不在 state 中
 - **WHEN** git worktree list 含路径位于 worktree_dir 之下的 worktree,但 state 中无记录
@@ -120,6 +126,10 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 #### Scenario: 无 config 时对账不崩溃
 - **WHEN** `.speccode/config.json` 不存在
 - **THEN** 对账 MUST 以默认 `worktree_dir: ".speccode/worktrees"` 正常执行,不报错退出
+
+#### Scenario: 编号 feature 的 worktree 不计 orphan
+- **WHEN** 编号 feature 分支检出在 worktree_dir 下的 worktree 里,且 state 中有该分支的父实体条目
+- **THEN** 对账 MUST NOT 把它计入 orphans
 
 #### Scenario: merge_target 缺失计入 orphan
 - **WHEN** 某分支 state 的 `merge_target` 指向的集成分支在 git 中不存在

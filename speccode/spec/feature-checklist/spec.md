@@ -1,0 +1,83 @@
+# feature-checklist Specification
+
+## Purpose
+
+feature 清单文档:每个需求一份、随 feature 分支入库的单一事实来源,承载探索结论、子变更状态表与变更记录。父子关系与进度由分支名和这份文档表达,不依赖任何登记表。
+
+## Requirements
+
+### Requirement: 清单文档位置与创建
+
+speccode SHALL 为每个需求(不分工作类型、不论是否拆子变更)维护一份入库的清单文档,路径为 `speccode/features/<slug>/feature.md`,`<slug>` MUST 等于 feature 分支名 `/` 之后的部分(编号命名下即 `<编号>-<标题>`)。清单 MUST 由 `/speccode:creating-feature` 在创建 feature worktree 时按模板生成并提交到 feature 分支;feature worktree 内 MUST NOT 有清单文档之外的业务实现。
+
+#### Scenario: 单普通需求也建清单
+- **WHEN** 用户经 creating-feature 创建一个可独立交付的普通需求 `feature/a1b2c3d4-checkout-flow`
+- **THEN** feature worktree 内 MUST 存在 `speccode/features/a1b2c3d4-checkout-flow/feature.md`,且该文件 MUST 已提交到 `feature/a1b2c3d4-checkout-flow`
+
+#### Scenario: 清单与子变更文档不同目录
+- **WHEN** 子变更 `worktree/a1b2c3d4-cart` 完成并经 archiving 归档
+- **THEN** 归档动作 MUST 只移动 `speccode/changes/a1b2c3d4-cart/`,清单文档 MUST 原样留在 feature 分支
+
+### Requirement: 清单结构
+
+清单文档 SHALL 含五个二级段落,顺序固定:`概要`(目标、动机、范围、不做,由 exploring 结论整理)、`约定`(写入方式与不可变规则)、`子变更状态表`、`留给 proposing 的细节`、`变更记录`。清单结构的唯一来源 SHALL 是模板文件 `skills/creating-feature/feature-template.md`;`creating-feature` MUST 复制模板、填入概要段,并按下一条的规定预填子变更状态表;其余段落保留模板给出的初版说明。
+
+#### Scenario: 模板包含五段
+- **WHEN** 检查 `skills/creating-feature/feature-template.md`
+- **THEN** 它 MUST 依次含二级标题 `概要`、`约定`、`子变更状态表`、`留给 proposing 的细节`、`变更记录`
+
+#### Scenario: 概要段承接探索结论
+- **WHEN** exploring 的结论(目标、动机、范围、不做)已在会话内经用户确认,随后执行 creating-feature
+- **THEN** 清单概要段的对应条目 MUST 填入这些结论
+
+### Requirement: 子变更状态表
+
+子变更状态表 SHALL 逐行列出该 feature 的子变更,列固定为「子变更 / 分支 / 依赖 / 状态 / 说明」;状态取值 MUST ∈ `{planned, in_progress, testing, done, cancelled}`。`/speccode:creating-feature` MUST 用探索结论里「范围」段逐条列出的子变更预填状态表:每个子变更一行 `| <编号>-<子标题> | — | — | planned | <说明> |`;只有一个子变更时该行的标题 MUST 是本需求的标题;结论里没有列出子变更时表保持为空。`/speccode:creating-worktree` 每创建一个子变更,MUST 在 feature worktree 里把该标题已有的 `planned` 行改为 `in_progress` 并填上分支名(没有对应 `planned` 行时新增一行),并提交到 feature 分支。其余状态的回写由后续命令负责,本变更不作规定。
+
+#### Scenario: 创建时按探索结论预填
+- **WHEN** exploring 的结论在「范围」里列出 `cart` 与 `payment` 两个子变更,经用户确认后执行 creating-feature,编号为 `a1b2c3d4`
+- **THEN** 新建的清单状态表 MUST 有两行 `planned`:`a1b2c3d4-cart` 与 `a1b2c3d4-payment`,分支列均为 `—`
+
+#### Scenario: 单子变更预填父标题
+- **WHEN** exploring 的结论只列出一个子变更,执行 creating-feature 得到 `bugfix/e5f6a7b8-login-crash`
+- **THEN** 状态表 MUST 只有一行 `planned`,子变更为 `e5f6a7b8-login-crash`
+
+#### Scenario: 子变更开工翻转预填行
+- **WHEN** 用户在 `feature/a1b2c3d4-checkout-flow` 的 worktree 内经 creating-worktree 创建标题为 `cart` 的子变更,状态表里已有它的 `planned` 行
+- **THEN** 该行 MUST 变为:子变更 `a1b2c3d4-cart`、分支 `worktree/a1b2c3d4-cart`、状态 `in_progress`,并随提交落到 feature 分支
+
+#### Scenario: 未预填的子变更开工时追加
+- **WHEN** 状态表里没有标题 `gift-wrap` 的 `planned` 行,用户经 creating-worktree 创建标题为 `gift-wrap` 的子变更(标题由用户给出)
+- **THEN** 状态表 MUST 新增一行:子变更 `<编号>-gift-wrap`、分支 `worktree/<编号>-gift-wrap`、状态 `in_progress`,并随提交落到 feature 分支
+
+#### Scenario: 状态取值受限
+- **WHEN** 检查清单状态表
+- **THEN** 每行的状态 MUST 是 `planned`、`in_progress`、`testing`、`done`、`cancelled` 之一
+
+### Requirement: 清单只经 feature worktree 写入
+
+清单文档 MUST 只在 feature worktree 内修改,提交 MUST 落在 feature 分支;子变更 worktree 里持有的清单副本 MUST NOT 被修改。
+
+#### Scenario: 禁止从子变更 worktree 改清单
+- **WHEN** 用户在子变更 worktree 内要求更新清单
+- **THEN** 命令 MUST 拒绝在当前分支修改,并说明应到 feature worktree 内修改
+
+### Requirement: 单子变更复制父标题
+
+一个 feature 只有一个子变更时,该子变更的标题 MUST 与父需求的标题相同(见 branch-naming)。`creating-worktree` 在未给标题时 MUST 按清单状态表决定:恰有一个 `planned` 行(不论是否还有已开工的行)→ 直接取该行的子标题(单子变更的 feature 由 creating-feature 预填了这一行,标题即父标题);表为空 → 直接采用父标题;表非空但已没有 `planned` 行(计划内的子变更都已开工)→ 向用户询问新子变更的标题,MUST NOT 静默采用父标题;有多个 `planned` 行 → 向用户列出这些行供选择,MUST NOT 自行挑一个。前两种情况 MUST NOT 询问。
+
+#### Scenario: 单子变更不询问标题
+- **WHEN** feature `feature/e5f6a7b8-login-crash` 的清单状态表只有一行 `planned`(标题 `e5f6a7b8-login-crash`),或状态表为空,用户经 creating-worktree 创建子变更且未给标题
+- **THEN** 子变更分支 MUST 为 `worktree/e5f6a7b8-login-crash`,命令 MUST NOT 向用户询问标题
+
+#### Scenario: 多个计划行时询问
+- **WHEN** 清单状态表里有两行 `planned`,用户经 creating-worktree 创建子变更且未给标题
+- **THEN** 命令 MUST 向用户列出这两行供选择,MUST NOT 自行挑一个
+
+#### Scenario: 计划内的子变更都已开工后追加
+- **WHEN** 清单状态表里有两行,状态都是 `in_progress`,用户经 creating-worktree 创建子变更且未给标题
+- **THEN** 命令 MUST 向用户询问新子变更的标题,MUST NOT 静默采用父标题
+
+#### Scenario: 已开工行旁只剩一个计划行
+- **WHEN** 清单状态表里一行 `in_progress`、一行 `planned`,用户经 creating-worktree 创建子变更且未给标题
+- **THEN** 命令 MUST 直接取那个 `planned` 行的子标题,MUST NOT 询问、MUST NOT 当作「表非空且无计划行」去询问新标题
