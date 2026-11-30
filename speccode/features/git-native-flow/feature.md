@@ -52,5 +52,6 @@ testing 命令名、提交 trailer 的格式、清单状态用词、编号的字
 
 - 2026-11-29 建立需求。8 个子变更来自探索出口的拆分建议，父 slug `git-native-flow` 是探索时的建议名。
 - 2026-11-30 branch-naming 落地。执行中的计划修订与延后项记录在 hindsight（文档「branch-naming — execution record and deferred follow-ups」）。接线时要记住两点：`chore/20261130-cleanup` 这类全数字的 8 位前缀会被解析成编号名字，所以 checklist-status 盘点时必须要求清单文档存在，不能只看分支名；`write-state` 不校验 `type` 与分支名前缀是否一致（既有行为，留给 remove-state-memory）。
+- [ ] 2026-11-30 feature-worktree 的范围与行为调整（向用户提问未获作答，按控制器推荐项写入提案；依据 `speccode/changes/feature-worktree/propose/design.md`「Open Questions」）：① `exploring` 的出口改造并入本子变更——三种形态一律引导 creating-feature，并停止写 `_exploring/<topic>` 记忆，探索结论改由清单概要段承载；② creating-feature 创建 feature worktree 后不再自动推送远端，到 finishing-feature 发 PR 时再推；③ 定层 Tier 2。
 - [ ] 2026-11-29 remove-knowledge-language 执行中未经用户确认的裁决（依据：`speccode/archive/2026-11-29-remove-knowledge-language/propose/design.md` 决策 9）：lite 守卫对“引擎调用”的判定扩展到代码块里的命令行，`receiving-code-review` 因此保留 lite 锚点段。理由：它的内联调用被删后只剩一个代码块里的 `speccode run-hook`，否则这个 skill 调用引擎却没有 lite 降级指引。
 - [ ] 2026-11-29 remove-knowledge-language 执行中未经用户确认的裁决（依据：同一份 design 决策 10）：工件语言的三级优先级（AGENTS.md / CLAUDE.md 的约定 > 会话声明 > 交互语言）只写在 spec 与 CHANGELOG，不写进 22 个 skill 的 description；第 ① 级经宿主载入项目指令文件生效，speccode 自身不提供机制。
