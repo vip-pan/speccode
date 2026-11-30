@@ -34,7 +34,7 @@
 |---|---|---|---|---|
 | remove-knowledge-language | refactor/remove-knowledge-language | — | done | 移除知识库与 `config.language`；删除前把本仓 `speccode/knowledge/` 存入 hindsight |
 | branch-naming | feature/branch-naming | — | done | 8 位编号命名、解析与校验；只读 verb `parse-branch` / `new-branch-id` 已可用，创建与收尾命令尚未接线 |
-| feature-worktree | feature/feature-worktree | branch-naming | in_progress | creating-feature 改 worktree；清单文档；creating-worktree 改从 feature 切出 |
+| feature-worktree | feature/feature-worktree | branch-naming | done | creating-feature 成为所有工作类型的入口（编号 feature worktree + 清单文档，预填 `planned` 行）；creating-worktree 改从 feature 切出并翻转预填行，保留旧式父实体路径；exploring 出口一律引导 creating-feature。收尾命令尚未改造——留给 landing |
 | landing | — | feature-worktree | planned | finishing-worktree 与 finishing-feature 改造、提交 trailer、无状态续跑 |
 | testing | — | feature-worktree | planned | 测试分支循环命令、测试 worktree、重建测试分支 |
 | checklist-status | — | landing | planned | 变更记录与确认门禁、三处 status |
@@ -53,5 +53,7 @@ testing 命令名、提交 trailer 的格式、清单状态用词、编号的字
 - 2026-11-29 建立需求。8 个子变更来自探索出口的拆分建议，父 slug `git-native-flow` 是探索时的建议名。
 - 2026-11-30 branch-naming 落地。执行中的计划修订与延后项记录在 hindsight（文档「branch-naming — execution record and deferred follow-ups」）。接线时要记住两点：`chore/20261130-cleanup` 这类全数字的 8 位前缀会被解析成编号名字，所以 checklist-status 盘点时必须要求清单文档存在，不能只看分支名；`write-state` 不校验 `type` 与分支名前缀是否一致（既有行为，留给 remove-state-memory）。
 - [x] 2026-11-30 feature-worktree 的范围与行为调整（向用户提问未获作答，先按控制器推荐项写入提案，2026-11-30 经用户确认；依据 `speccode/changes/feature-worktree/propose/design.md`「Open Questions」）：① `exploring` 的出口改造并入本子变更——三种形态一律引导 creating-feature，并停止写 `_exploring/<topic>` 记忆，探索结论改由清单概要段承载；② creating-feature 创建 feature worktree 后不再自动推送远端，到 finishing-feature 发 PR 时再推；③ 定层 Tier 2。
+- 2026-11-30 feature-worktree 落地（用户决定：creating-feature 按探索结论预填状态表的 `planned` 行，creating-worktree 开工时翻转）。执行中抓到并修掉的真缺陷：相对 `worktree_dir` 按 cwd 解析会把 worktree 建错位置且对账看不见——所有创建与回写命令现在都用 `git -C <主仓根>` / `git -C <feature worktree 根>` 加路径限定提交；从子变更 worktree 运行 creating-worktree 现在直接报错退出。记录在 hindsight（文档「feature-worktree — execution record, rulings and deferred follow-ups」）。**留给 landing 的缺口**：现行 `finishing-worktree` 会在主仓 `git checkout <merge_target>`，编号 feature 的子变更在 landing 落地前无法收尾；`git-workflow-lifecycle` 主规格「大需求父实体与集成分支」的 scenario 已按「翻转预填行」措辞；清单的 `done` 回写与清单归档尚未实现。
+- [ ] 2026-11-30 feature-worktree 执行中未经用户确认的裁决（依据：`speccode/archive/2026-11-30-feature-worktree/propose/design.md` D7 与 `propose/specs/session-memory/spec.md`「命令读写时机」）：`creating-worktree` 旧式路径的分支名改为直接向用户询问，不再经 `list-memory` 列 topic 供选——理由：exploring 已停写 topic 记忆，列表永远为空；`rename-memory` 承接保留（slug 恰好与既有 topic 同名时才迁）。另一项：范围化复审后流程不再给第二轮修复，复审者列出的 5 条一行可改的 Minor 与两处未完项由控制器按其修法直接提交（`882a890`），未再经审查者；其余未钉住处（步骤顺序、「MUST NOT 询问」按出现钉住、几条次要句子无测试保护）已 park，记在同一份 hindsight 文档里。
 - [ ] 2026-11-29 remove-knowledge-language 执行中未经用户确认的裁决（依据：`speccode/archive/2026-11-29-remove-knowledge-language/propose/design.md` 决策 9）：lite 守卫对“引擎调用”的判定扩展到代码块里的命令行，`receiving-code-review` 因此保留 lite 锚点段。理由：它的内联调用被删后只剩一个代码块里的 `speccode run-hook`，否则这个 skill 调用引擎却没有 lite 降级指引。
 - [ ] 2026-11-29 remove-knowledge-language 执行中未经用户确认的裁决（依据：同一份 design 决策 10）：工件语言的三级优先级（AGENTS.md / CLAUDE.md 的约定 > 会话声明 > 交互语言）只写在 spec 与 CHANGELOG，不写进 22 个 skill 的 description；第 ① 级经宿主载入项目指令文件生效，speccode 自身不提供机制。
