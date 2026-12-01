@@ -36,7 +36,7 @@
 | branch-naming | feature/branch-naming | — | done | 8 位编号命名、解析与校验；只读 verb `parse-branch` / `new-branch-id` 已可用，创建与收尾命令尚未接线 |
 | feature-worktree | feature/feature-worktree | branch-naming | done | creating-feature 成为所有工作类型的入口（编号 feature worktree + 清单文档，预填 `planned` 行）；creating-worktree 改从 feature 切出并翻转预填行，保留旧式父实体路径；exploring 出口一律引导 creating-feature。收尾命令尚未改造——留给 landing |
 | landing | feature/landing | feature-worktree | done | finishing-worktree 与 finishing-feature 改造：落地提交带 `Speccode-Sub` trailer（锚定正则检测）、清单行回写、无状态 `--resume`、finishing-feature 门禁 = 清单 + trailer、清单归档后单 PR；菜单在推送/建 PR 之前呈现 |
-| testing | feature/testing | feature-worktree | in_progress | 测试分支循环命令、测试 worktree、重建测试分支 |
+| testing | feature/testing | feature-worktree | done | 测试分支循环命令 `/speccode:testing`：先把 feature 分支、再将在飞子变更以 `merge --no-ff` 真实合并进基于 trunk 的测试分支 `test/<default-branch>`（`<worktree_dir>/test/` 专用 worktree，可丢弃、可重建），按清单记录的测试来源做集成测试；冲突即停；hooks 新增 `onTestMerged` / `onTested` |
 | checklist-status | — | landing | planned | 变更记录与确认门禁、三处 status |
 | remove-state-memory | — | checklist-status | planned | 移除 state、reconcile、memory 及对应 verb 和 MCP tool；改 init、reset |
 | lite-engine-docs | — | 其余全部 | planned | 重画 lite 边界、引擎 verb 定稿、README、DESIGN、spec、CHANGELOG |
