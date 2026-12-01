@@ -30,7 +30,7 @@ description: "Finish a sub-change: squash it onto its feature branch with a Spec
 
 `git -C <主仓根> worktree list --porcelain` 里找分支名等于 `<目标分支>` 的那一行:
 
-- 目标为 trunk(`<目标分支>` = `default-branch` 的 `branch`)→ 不走本地 squash:跳过「推导进度」,**仍 MUST 经「变更文档检查」与「全量测试门禁」**,再进「trunk 路径」。
+- 目标为 trunk(`<目标分支>` = `default-branch` 的 `branch`)→ 不走本地 squash:跳过「推导进度」,**先经「确认门禁」,仍 MUST 经「变更文档检查」与「全量测试门禁」**,再进「trunk 路径」。
 - **编号 feature**(`<目标分支>` 经 `parse-branch` 为 `kind:"feature"`)MUST 有 worktree:有 → 落点 = 该 worktree 的路径;没有 → 报错「feature worktree 不存在,请先重建」并打印 `git -C <主仓根> worktree add <worktree_dir>/<目标分支> <目标分支>`,退出。MUST NOT 改在主仓落地。
 - **旧式分支**(`kind:"legacy"`)有 worktree → 落点 = 该 worktree 的路径;没有(旧式集成分支,检出在主仓)→ 落点 = `<主仓根>`,MUST 先确认主仓检出在 `<目标分支>` 上(`git -C <主仓根> rev-parse --abbrev-ref HEAD`),不在 → `git -C <主仓根> checkout <目标分支>`。
 
@@ -45,12 +45,16 @@ description: "Finish a sub-change: squash it onto its feature branch with a Spec
 | 有 trailer,子变更 worktree 仍存在,清单行已是 `done`(或清单不存在) | 回写已做,清理未做 | 复测 → 清理 → 收尾 |
 | 有 trailer,子变更 worktree 仍存在,清单行不是 `done` | 回写未做或失败 | 复测 → 回写清单 → 清理 → 收尾 |
 | 有 trailer,子变更 worktree 已不存在 | 清理已做 | 清单行已是 `done`(或清单不存在)→ 报告「已落地」(落地提交短 sha)并退出,MUST NOT 创建提交或改动任何文件;清单行不是 `done` → 只在落点检出上补回写(带路径限定),不 squash、不清理 |
-| 无 trailer,子变更分支存在 | 尚未落地 | 变更文档检查 → 测试门禁 → squash → … |
+| 无 trailer,子变更分支存在 | 尚未落地 | 确认门禁 → 变更文档检查 → 测试门禁 → squash → … |
 | 无 trailer,子变更分支在 git 中已不存在 | 无法落地 | 报错「找不到子变更分支,无法落地」并退出 |
 
 复测一律重做:无状态续跑无法得知上一轮是否复测过,重跑只多花一次全量测试。
 
 `--resume` 与不带参数的运行 MUST 走同一张表;MUST NOT 读写 state 的 `pending_operation`(残留值忽略)。
+
+## 确认门禁(落地前,两条路径共用)
+
+`git -C <主仓根> show <目标分支>:speccode/features/<父 slug>/feature.md` → 文件不存在(没有清单的旧式 feature,或目标为 trunk)→ 跳过本节;否则只取「变更记录」段里以 `- [ ]` 开头的行,归属 = 紧跟复选框的括号标签 `(<子 slug>)`(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<子 slug>`),没有标签 = feature 级——MUST NOT 用正文里的子变更名推断。带本子变更标签的条目非空 → 阻止,逐条列出,提示「先在 feature 分支上确认(改 `- [x]`)或驳回(改 `- [x]` 并以「已驳回:」开头),路径限定提交后重跑」并退出,MUST NOT 自动改清单,MUST NOT 进入任何合并路径。无标签的待确认条目不拦落地,只在报告里提示「feature 级待确认 N 条,发 PR 前须清零」;括号里不是本子变更 slug 的条目(其他子变更的标签或无法归属)同样不拦落地,另计「其他子变更待确认 M 条」。每次运行重新读取(无状态)。
 
 ## 变更文档检查(Tier 0 防线)
 
@@ -109,7 +113,7 @@ git -C <落点> commit -m "docs(speccode): checklist <父 slug> - land <子 slug
 4. onPrOpened 钩子(payload 带 pr_number)。
 5. **PR+等待**:每 30s `speccode query-pr --cwd . --number <PR 号>`,超时 30min;MERGED → 「清理」(含过渡期 state 置 `completed`)→「收尾」(钩子 payload 加 `"pr_number":<PR 号>`,报告写「已合并进 trunk」)→ 第 8 项;CLOSED/CONFLICTING → 报错退出;UNKNOWN 连续 3 次中止;**超时 → 只打印 PR 链接并提示「合并后重跑 `/speccode:finishing-worktree --resume`」,MUST NOT 写 `pending_operation`**。
 6. **PR+不等待**:过渡期 state 置 `pr_open` + pr_number,不清理不阻塞。
-7. **保留 worktree**:不合并不清理,state 不动。
+7. **保留 worktree**:不合并不清理,state 不动,清单行不动(`testing` 行不翻回、不翻 `done`)。
 8. 任一合并完成路径(MERGED)后:主仓检出的 HEAD 在 trunk(编号 feature 不占主仓)→ `git -C <主仓根> fetch origin` 与 `git -C <主仓根> pull --ff-only`;不在 trunk(用户的私人分支)→ 只 `fetch origin`,MUST NOT 改变既有检出的 HEAD;旧式集成分支检出在主仓时先 `git -C <主仓根> checkout <default-branch>`(有未提交改动先报告并请用户处理);`fetch & pull` 失败仅警告,不阻断。
 
 ## 清理(两条路径共用)
@@ -134,7 +138,7 @@ git -C <落点> commit -m "docs(speccode): checklist <父 slug> - land <子 slug
 
 ## 丢弃路径(仅显式要求;两条路径共用)
 
-展示分支名、完整 commit 列表、worktree 路径 → 用户逐字输入 `discard` → 「清理」(跳过 state 置 `completed` 那一步;不落地、不建 PR)+ 过渡期 `speccode delete-state --cwd . --branch <当前分支>`(父实体 children 不动——slug 保留供重开)。
+展示分支名、完整 commit 列表、worktree 路径 → 用户逐字输入 `discard` → 「清理」(跳过 state 置 `completed` 那一步;不落地、不建 PR)+ 过渡期 `speccode delete-state --cwd . --branch <当前分支>`(父实体 children 不动——slug 保留供重开)。丢弃不翻清单行;要取消该子变更,再按清单「约定」在 feature 分支上把行改成 `cancelled` 并写一条带标签的变更记录条目(同一提交,路径限定)。
 
 ## 护栏
 
@@ -143,3 +147,4 @@ git -C <落点> commit -m "docs(speccode): checklist <父 slug> - land <子 slug
 - 回写清单 MUST 带路径限定,绝不在子变更 worktree 内改清单。
 - MUST NOT 自行回滚已做的 squash 提交;失败就停,`--resume` 续跑。
 - MUST NOT 在用户不知情的情况下 stash 用户改动。
+- 确认门禁只读:MUST NOT 自动改清单,归属只看括号标签。

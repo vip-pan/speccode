@@ -38,15 +38,16 @@ feature 的终局:归档清单,feature 分支 → trunk 一次 PR,清理 feature
 | 清单目录存在(未归档),且按 head 查不到 PR(`UNKNOWN`/`ok:false`)或查到的 PR 已关闭未合并(`CLOSED`) | 尚未归档 | 门禁 → 归档 → 建 PR |
 | 清单目录存在(未归档),按 head 查到 PR 开着或冲突(`OPEN`/`CONFLICTING`) | 清单未归档却有开着的 PR(异常) | 报错:先关闭该 PR 再重跑(归档提交还不在 PR 里),MUST NOT 归档或再建 |
 | 清单目录存在(未归档),按 head 查到 PR 已合并(`MERGED`) | 清单未归档却有已合并的 PR(异常) | 报错并列出该 PR,请用户决定后续(补归档的后续 PR 或手工归档),MUST NOT 自动归档或再建 |
-| 清单目录与归档目录都不存在(清单机制之前创建的旧式集成分支) | 无清单——没有「归档」这一步,进度只看按 head 查到的 PR | `MERGED` → 同第 1 行进「收尾」;PR 开着 → 第 5 项的轮询;被关闭或冲突 → 同第 3 行报错退出;其余(未建 PR;查不到 → 同第 4 行的三选一,确认尚未建才走这里)→ 只跑「门禁」第 3 条(过渡期 state 门禁)→ 跳过归档 → 建 PR |
+| 清单目录与归档目录都不存在(清单机制之前创建的旧式集成分支) | 无清单——没有「归档」这一步,进度只看按 head 查到的 PR | `MERGED` → 同第 1 行进「收尾」;PR 开着 → 第 5 项的轮询;被关闭或冲突 → 同第 3 行报错退出;其余(未建 PR;查不到 → 同第 4 行的三选一,确认尚未建才走这里)→ 只跑「门禁」第 4 条(过渡期 state 门禁)→ 跳过归档 → 建 PR |
 
 ## 门禁(清单为准,过渡期加一道 state)
 
-本节在「推导进度」表落在「清单目录存在(未归档)」且去向为「门禁 → 归档 → 建 PR」的那一行时全部执行,落在「无清单」那一行时只执行第 3 条;归档目录已存在时清单文件已随归档移走,MUST 跳过本节(表中各行已写明)。
+本节在「推导进度」表落在「清单目录存在(未归档)」且去向为「门禁 → 归档 → 建 PR」的那一行时全部执行,落在「无清单」那一行时只执行第 4 条;归档目录已存在时清单文件已随归档移走,MUST 跳过本节(表中各行已写明)。读清单前先按护栏确认检出无未提交改动(编号 feature:整个 worktree;旧式:`speccode/features/<父 slug>` 下),有 → 报告并停止;各条逐项检查,汇总全部未过项后一次列出并退出(第 3 条的补记例外照该条:列出后经用户确认再补记、重跑)。
 
-1. **清单门禁**:读清单 `<feature worktree 根>/speccode/features/<父 slug>/feature.md` 的「子变更状态表」:每行状态 MUST ∈ {`done`, `cancelled`};每个 `done` 行 MUST 能在 feature 分支上找到对应 trailer——`git -C <feature worktree 根> log --grep='^Speccode-Sub: <该行分支列的分支名>$' --format=%h` 非空(分支列为 `—` 的行按 `<父编号>-<子标题>` 拼出 `worktree/<…>`,旧式按 `<type>/<slug>`)。清单为空(没有数据行)且 feature 分支上没有本 feature 的 trailer → 放行(有 trailer 而表为空按第 2 条反向检查阻止)。
-2. **不一致即阻止**:清单说 `done` 而无 trailer → 阻止,逐行列出,提示「先经 `/speccode:finishing-worktree --resume` 补齐」后退出。MUST NOT 自动改清单。例外:该子变更的分支与 worktree 已不存在(本机制之前落地的历史子变更,`--resume` 无从补齐)时,列出这些行,经用户确认后(补记前 `git -C <feature worktree 根> status --porcelain -- speccode/features/<父 slug>` 非空 → 先按护栏停止并请用户处理)在 feature 分支上为每个补一个带 trailer 的空提交:`git -C <feature worktree 根> commit --allow-empty -m "chore: record landed sub-change (<分支名>)" -m "Speccode-Sub: <分支名>" -- speccode/features/<父 slug>`(带路径限定——旧式集成分支是在用户的主仓里提交,不带路径限定会把用户已暂存的改动一并带进补记提交;该目录按护栏必须干净,提交仍是空的),再重跑本命令。反向一并查:feature 分支上全部落地提交的 trailer(`git -C <feature worktree 根> log --format='%(trailers:key=Speccode-Sub,valueonly)'`,空行忽略)里每个分支名都 MUST 对应一个 `done` 行。`git log` 不带范围会一路走到 trunk 的历史——别的 feature 落地后 trailer 会随合并留在 trunk 上,不属于本清单:编号 feature 只核对以 `worktree/<父编号>-` 开头的分支名,其余忽略;旧式集成分支把范围限定为 `git -C <feature worktree 根> log origin/<default-branch>..HEAD --format='%(trailers:key=Speccode-Sub,valueonly)'`(`origin/<default-branch>` 不存在时先 `git -C <主仓根> fetch origin <default-branch>`,仍不存在则报错)。有 trailer 而清单行不是 `done` → 同样阻止并列出,提示「先经 `/speccode:finishing-worktree --resume` 补齐」。行状态不在集合内且无 trailer(尚未落地)→ 阻止并提示先经 `/speccode:finishing-worktree` 完成该子变更。
-3. **过渡期 state 门禁**:父实体 `children` 全 `completed`(有 slug 无子 state = `pending`);任一 `pending` / `in_progress` / `pr_open` → 阻止并列出(pr_open 附 PR 号)。两道门禁都过才放行。子 state 的定位:编号 feature 的 slug → `worktree/<slug>`;旧式 → `features` 里 `branch` 以 `/<slug>` 结尾的条目。
+1. **清单门禁**:读清单 `<feature worktree 根>/speccode/features/<父 slug>/feature.md` 的「子变更状态表」:每行状态 MUST ∈ {`done`, `cancelled`};每个 `done` 行 MUST 能在 feature 分支上找到对应 trailer——`git -C <feature worktree 根> log --grep='^Speccode-Sub: <该行分支列的分支名>$' --format=%h` 非空(分支列为 `—` 的行按 `<父编号>-<子标题>` 拼出 `worktree/<…>`,旧式按 `<type>/<slug>`)。清单为空(没有数据行)且 feature 分支上没有本 feature 的 trailer → 放行(有 trailer 而表为空按第 3 条反向检查阻止)。
+2. **待确认门禁**:读同一清单的「变更记录」段:任何以 `- [ ]` 开头的条目(有无归属标签都算)非空 → 阻止,逐条列出并标注归属(括号标签里的子变更;无标签 = feature 级),提示「先在 feature 分支上确认(改 `- [x]`)或驳回(改 `- [x]` 并以「已驳回:」开头),路径限定提交后重跑」。MUST NOT 自动改清单。
+3. **不一致即阻止**:清单说 `done` 而无 trailer → 阻止,逐行列出,提示「先经 `/speccode:finishing-worktree --resume` 补齐」。MUST NOT 自动改清单。例外:该子变更的分支与 worktree 已不存在(本机制之前落地的历史子变更,`--resume` 无从补齐)时,列出这些行,经用户确认后(补记前 `git -C <feature worktree 根> status --porcelain -- speccode/features/<父 slug>` 非空 → 先按护栏停止并请用户处理)在 feature 分支上为每个补一个带 trailer 的空提交:`git -C <feature worktree 根> commit --allow-empty -m "chore: record landed sub-change (<分支名>)" -m "Speccode-Sub: <分支名>" -- speccode/features/<父 slug>`(带路径限定——旧式集成分支是在用户的主仓里提交,不带路径限定会把用户已暂存的改动一并带进补记提交;该目录按护栏必须干净,提交仍是空的),再重跑本命令。反向一并查:feature 分支上全部落地提交的 trailer(`git -C <feature worktree 根> log --format='%(trailers:key=Speccode-Sub,valueonly)'`,空行忽略)里每个分支名都 MUST 对应一个 `done` 行。`git log` 不带范围会一路走到 trunk 的历史——别的 feature 落地后 trailer 会随合并留在 trunk 上,不属于本清单:编号 feature 只核对以 `worktree/<父编号>-` 开头的分支名,其余忽略;旧式集成分支把范围限定为 `git -C <feature worktree 根> log origin/<default-branch>..HEAD --format='%(trailers:key=Speccode-Sub,valueonly)'`(`origin/<default-branch>` 不存在时先 `git -C <主仓根> fetch origin <default-branch>`,仍不存在则报错)。有 trailer 而清单行不是 `done` → 同样阻止并列出,提示「先经 `/speccode:finishing-worktree --resume` 补齐」。行状态不在集合内且无 trailer(尚未落地)→ 阻止并提示先经 `/speccode:finishing-worktree` 完成该子变更。
+4. **过渡期 state 门禁**:父实体 `children` 全 `completed`(有 slug 无子 state = `pending`);任一 `pending` / `in_progress` / `pr_open` → 阻止并列出(pr_open 附 PR 号)。两道门禁都过才放行。子 state 的定位:编号 feature 的 slug → `worktree/<slug>`;旧式 → `features` 里 `branch` 以 `/<slug>` 结尾的条目。
 
 ## 归档清单
 
@@ -88,7 +89,7 @@ git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 sl
 
 ## 护栏
 
-- MUST NOT 在清单门禁或 state 门禁未过时归档或建 PR。
+- MUST NOT 在清单门禁、待确认门禁或 state 门禁未过时归档或建 PR。
 - MUST NOT 创建 `-complete` 分支,MUST NOT 执行 `git rm --cached` 类文档剥离。
 - 归档提交 MUST 带路径限定;绝不叠加第二个日期前缀;目标已存在不整目录替换,同名文件以现清单为准。
 - MUST NOT 在用户不知情的情况下 stash 用户改动。编号 feature:feature worktree 有未提交改动 → 报告并停止(收尾第 4 步会连带删掉它们;路径限定的归档提交也会把清单目录下的改动一并带进去)。旧式集成分支(检出就是用户的主仓,常带与本需求无关的未提交改动;本命令对它全程路径限定,也不删 worktree):仅当 `git -C <主仓根> status --porcelain -- speccode/features/<父 slug>` 非空时停止并请用户处理,其余未提交改动不阻塞(切回 trunk 时按「收尾」第 5 步处理)。

@@ -2163,7 +2163,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
     '比较路径前对 `<测试 worktree>` 取 realpath', '写回失败 → 报告并继续(本次按用户的回答执行)', '推送失败 → 报告,`result:"fail"`,停止',
     '(只读,从 feature 分支上读)', '`<父 slug>` = `<feature 分支>` 的 slug 段', '`--ask`:与任一项组合,进入「测试约定」时重新询问。',
     '任一项失败或用户中止 → 报告「测试未通过」并停止(清单行保持 `testing`;', '(检查先于改文件)', '复用的测试分支里还留着先合入的那个子变更的原始提交,不重建会在合入 feature 分支这一步再次冲突', '落地后改选第 3 项(重建)再重跑本命令',
-    '只合入了 `<feature 分支>` 的路径(在飞为空)没有子变更可列:通过 → 引导 `/speccode:finishing-feature`;未通过 → 引导经 `/speccode:creating-worktree` 开修复子变更(feature 分支不做实现)。',
+    '只合入了 `<feature 分支>` 的路径(在飞为空)没有子变更可列:通过 → 清单里还有 `planned` 行 → 引导下一个子变更经 `/speccode:creating-worktree` 开始,没有 → 引导 `/speccode:finishing-feature`;未通过 → 引导经 `/speccode:creating-worktree` 开修复子变更(feature 分支不做实现)。',
     '两条与清单里已有的完全相同 → 不提交,直接继续',
   ]) assert.ok(md.includes(kept), `testing must say: ${kept}`);
   // both hook lines are real JSON with exactly the fields the spec requires (command + the event context)
@@ -2237,7 +2237,7 @@ test('the checklist template pre-seeds the test conventions and the finishing ro
   // AGENTS.md: the count AND the cross-file invariants of the test-branch loop (reconcile exception, naming, the loop itself)
   const agents = readFileSync(join(__dirname, '..', 'AGENTS.md'), 'utf8');
   assert.ok(agents.includes('23 个 slash 命令') && !agents.includes('22 个 slash 命令'), 'AGENTS.md counts 23 commands');
-  for (const kept of ['**测试分支循环(`testing`,可选)**', '`<worktree_dir>/test/` 下的测试 worktree 除外', 'creating-worktree / finishing-worktree / finishing-feature / testing / status 等', 'MUST NOT squash,反复 squash 会 add/add 冲突', '清单行合入即翻 `testing`、落地才翻 `done`']) {
+  for (const kept of ['**测试分支循环(`testing`,可选)**', '`<worktree_dir>/test/` 下的测试 worktree 除外', 'creating-worktree / finishing-worktree / finishing-feature / testing 等;`status` 例外', 'MUST NOT squash,反复 squash 会 add/add 冲突', '清单行合入即翻 `testing`、落地才翻 `done`']) {
     assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
   }
   const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
@@ -2364,5 +2364,364 @@ test('the test-branch loop in a real repo: real merges keep history, a re-merge 
   assert.notEqual(run(repo, 'rev-parse', '--verify', '--quiet', testBranch).status, 0, 'the test branch is gone');
   for (const w of [cartWt, r.payWt, giftWt, giftBWt, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
   for (const b of [cart, pay, gift, giftB, feature]) sh(repo, 'branch', '-D', b);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+// ---- checklist-status: change records, confirmation gates and the location-aware status (guards + rehearsals) ----
+
+function statusSkill() {
+  return readFileSync(join(__dirname, '..', 'skills', 'status', 'SKILL.md'), 'utf8');
+}
+
+// the checklist as the commands read it: status-table rows + the entries of the 变更记录 section, each
+// attributed by the bracket tag right after its checkbox (no tag = feature level)
+function parseChecklist(md) {
+  const section = (name) => { const i = md.indexOf(`\n## ${name}`); return i === -1 ? '' : md.slice(i + 1).split('\n## ')[0]; };
+  const rows = section('子变更状态表').split('\n')
+    .filter((l) => l.startsWith('| ') && !l.startsWith('| 子变更 |') && !l.startsWith('|---'))
+    .map((l) => l.split('|').slice(1, -1).map((c) => c.trim())).filter((cells) => cells.length === 5)
+    .map(([slug, branch, depends, state, note]) => ({ slug, branch, depends, state, note }));
+  const entries = section('变更记录').split('\n')
+    .map((l) => l.match(/^ ?- \[([ x])\] (?:\(([a-z0-9-]+)\) )?(.*)$/)).filter(Boolean)
+    .map((m) => ({ state: m[1] === 'x' ? 'confirmed' : 'pending', tag: m[2] ?? null, text: m[3] }));
+  return { rows, pending: entries.filter((e) => e.state === 'pending'), confirmed: entries.filter((e) => e.state === 'confirmed') };
+}
+
+// the two gates the skills prescribe (finishing-worktree「确认门禁」 / finishing-feature「待确认门禁」),
+// on a checklist read from the feature branch
+const landingGate = (md, subSlug) => {
+  if (md === null) return 'SKIP: no checklist';
+  const { pending } = parseChecklist(md);
+  const mine = pending.filter((e) => e.tag === subSlug);
+  if (mine.length) return `BLOCK: ${mine.length} pending for ${subSlug}`;
+  const featureLevel = pending.filter((e) => e.tag === null).length;
+  return `PASS${featureLevel ? ` (feature 级待确认 ${featureLevel} 条)` : ''}`;
+};
+const featureGate = (md) => {
+  if (md === null) return 'SKIP: no checklist';
+  const { pending } = parseChecklist(md);
+  return pending.length ? `BLOCK: ${pending.length} pending` : 'PASS';
+};
+
+test('status is a read-only, location-aware report derived from git and the checklists', () => {
+  const md = statusSkill();
+  const body = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');   // frontmatter + anchor dropped
+  for (const kept of [
+    'MUST NOT 调用任何写 verb,MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD',
+    '`git -C <主仓根> show <分支>:speccode/features/<slug>/feature.md`,MUST NOT 读工作区里的副本',
+    '归属 = 紧跟复选框的括号标签 `(<子 slug>)`', 'MUST NOT 用正文里的子变更名推断归属',
+    "git -C <主仓根> for-each-ref refs/heads --format='%(refname:short)'",
+    'git -C <主仓根> cat-file -e <分支>:speccode/features/<slug>/feature.md',
+    '已归档的 feature 因分支上不再有清单而不在列,MUST NOT 列出',
+    "git -C <主仓根> log <feature 分支> --grep='^Speccode-Sub: <分支>$' --format=%h", 'MUST NOT 用 `--fixed-strings`',
+    '与 finishing-feature 门禁同一套判定,本命令只报告、不阻止',
+    '**位置判定**(按清单推导,不依赖 state)',
+    '成功 → **feature 内**(编号 feature 与旧式集成分支同一规则)', '清单分支列含 `<当前分支>` → **子变更内**', '否则 → **总览**',
+    '说明「这是测试 worktree,可丢弃」,按**总览**显示',
+    '经 `/speccode:creating-worktree` 开工', '可选 `/speccode:testing`,再 `/speccode:finishing-worktree`',
+    '先经 `/speccode:finishing-worktree --resume` 补齐', '发 PR 前全表必须清零(`finishing-feature`)',
+    'git -C <主仓根> worktree list --porcelain', 'git -C <主仓根> branch --merged <测试分支>',
+    '全部 `done` / `cancelled` 且无待确认 → `/speccode:finishing-feature`',
+    '「当前没有在飞的 feature」', '「未登记的 worktree」',
+    '标注「过渡期(state 仍在)」,置于派生报告之后', '以派生报告为准并提示',
+    '`speccode reconcile --cwd . --advance-pr`', '`speccode lint-state --cwd .`', '`speccode list-memory --cwd .`',
+    '待确认条目的归属只看括号标签',
+    // what the report must contain (scenario THENs), not only the commands it runs
+    '4. **在飞 feature**(总览与位置判定共用):', '(`<slug>` = 分支名 `/` 之后的部分;`test/<default-branch>` 不算)',
+    '「变更记录」段里以 `- [ ]` 开头的行 = 待确认条目', '`- [x]` 开头的行 = 已确认(正文以「已驳回:」开头的为已驳回,同样算已确认)',
+    '(`done` ⟺ 有 trailer;', '(编号 feature 只核对以 `worktree/<父编号>-` 开头的分支名,旧式集成分支限定 `origin/<default-branch>..<feature 分支>`',
+    "反向检查的命令是 `git -C <主仓根> log <feature 分支> --format='%(trailers:key=Speccode-Sub,valueonly)'`",
+    '变更文档是否已归档(当前 worktree 里 `speccode/archive/*-<子 slug>/` 存在)', ';清单行状态;是否已落地(第 5 步);', '带本子变更标签的待确认条目逐条列出',
+    '2. **父清单**:状态表全部行;全部待确认条目(标注归属)', '从 feature 分支上读清单(`<父 slug>` = `<feature 分支>` 的 slug 段)',
+    '已落地 → `/speccode:finishing-worktree --resume` 完成清理',
+    '各状态的行数与行,`done` / 总行数', '**待确认条目**:全部,逐条标注归属(括号标签 / feature 级)',
+    '清单行不是 `done` / `cancelled` 而没有 worktree 的 → 标「无 worktree」', '与清单分支列的交集 = 已包含的子变更',
+    '分支名、`done` / 总行数、待确认数、检出情况(', '其下缩进列出属于它的子变更 worktree', '然后一行测试分支(存在与否',
+    '报告 `orphans` / `conflicts`(若有),提示如何处理', '一行提示可经 purge-memory 清理',
+    'lite 模式(无引擎)下本命令照常运行——派生报告是纯 git,只是跳过「过渡期块」', '多于一个 → 全部列出并请用户选',
+    '6. **下一步**(按顺序取第一条命中的):有待确认条目 → 先确认或驳回;有 `planned` 行 → 下一个子变更经 `/speccode:creating-worktree`;', '(按顺序取第一条命中的)', '分支列有分支名而 `git -C <主仓根> rev-parse --verify --quiet <分支>` 失败 = 已被丢弃:要放弃就按清单「约定」改行 `cancelled` 并写带标签的记录条目,要继续就经 `/speccode:creating-worktree` 重开',
+    '失败 → 「无」;存在 → ', '(有待确认条目先确认或驳回)', '已归档未落地(非 `testing` 行)→ 可选 `/speccode:testing`',
+    '里路径在 `<worktree_dir>` 下、却不属于任何在飞 feature 的 worktree → 单独一行「未登记的 worktree」提示。', ',其 `/` 之后的部分记作 `<当前 slug>`',
+    '(旧式集成分支把 `<feature 分支>` 换成 `origin/<default-branch>..<feature 分支>`,没有远端引用时 `<default-branch>..<feature 分支>`)', '(三处共用;清单不存在 → 相应段落标「无清单」;', '`origin/<default-branch>` 不存在时改用本地 `<default-branch>`,两者都没有则一致性一项标「无法核对范围」(只读命令不 fetch)',
+    '非空 → 报告一行,不阻断。', '- 只读:MUST NOT 调用任何写 verb(过渡期的对账 `--advance-pr` 自愈除外),MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。',
+    '只读——除过渡期的对账自愈外无副作用:',
+    // Task 3 review: exclusions, the lite declaration, the read-only reverse check, one-sentence disambiguations,
+    // grouping by the checklist's branch column, labels, next steps — each pin kills a mutant that survived before
+    '`<worktree_dir>/test/` 的测试 worktree 与在飞 feature 自己的 worktree 不算未登记', '(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径,比较前两边取 realpath)', '并声明「lite 模式:未做对账与状态推进」',
+    '派生报告末尾一行 config 摘要:`trunk / pr_tool`(lite 也打印)', '`--merged` 只列 tip 已在测试分支里的分支——合入后又有新提交的子变更分支不在列表里',
+    '`<父编号>` = `<父 slug>` 开头的 8 位十六进制', '分支列 `—` 的行标「尚未开工」', '(两者都没有 → 标「无变更文档」)', '某段缺失 → 该段按空处理并提示「清单缺该段」',
+    '不含表头与分隔行', '(`testing` 行且分支仍在 → 测试通过后 `/speccode:finishing-worktree`,或重跑 `/speccode:testing`;', '分支列为 `—` 的行视为无 trailer',
+    '对账返回的 `features` 里按 `branch` 对应清单分支列的条目的 `status`',
+    '(分支名在该 feature 清单分支列里的)', '里分支名等于清单分支列的那些,各自路径', '`git -C <主仓根> branch --merged <测试分支>` 与各在飞 feature 清单分支列的交集',
+    '存在则列出它已包含的在飞子变更分支', '没有 → 「未检出」', '`<default-branch>` 按锚点段降级', ',没有标签 = feature 级——',
+    '`<子 slug>`(编号路径 = `<父编号>-<子标题>`,旧式 = `<当前 slug>`)', '每个 `done` 行是否有 trailer', '每个在飞 feature(第 4 步)一行', '5. **落地判定**:',
+    '(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<slug>`;`<父编号>` = `<父 slug>` 开头的 8 位十六进制)', '有未落地行 → 推进其文档链、`/speccode:testing`、`/speccode:finishing-worktree`(',
+    '`testing` → 测试分支里,通过后 `/speccode:finishing-worktree`;',
+    // final review B (status guard): landing determination, discovery, reverse-check row state, test-branch name, legacy label, next steps, polarity, data source
+    '非空 = 该行分支已落地', 'cat-file -e <分支>:speccode/features/<slug>/feature.md` 成功的(', '本 feature 的 trailer 是否都有对应的 `done` 行',
+    '<测试分支>` = `test/<default-branch>`;', '旧式集成分支检出在主仓 → 「主仓」', '`in_progress` 且变更文档未归档 → 继续文档链', '没有在飞的 feature → 打印「当前没有在飞的 feature」', '数据全部来自 git 与清单文档',
+  ]) assert.ok(body.includes(kept), `status must say: ${kept}`);
+  // read-only: (a) the only blockquote is the 10-line anchor, so stripping `>` lines strips exactly the anchor;
+  // (b) an ALLOW-LIST of the verbs status invokes — a deny-list by name needs the `speccode ` prefix and lets
+  //     the previous text's own phrase ("经一次纠正性 write-state 修复") and write-config through
+  assert.equal((md.match(/^>.*\n/gm) || []).length, 10, 'the only blockquote is the anchor');
+  const invoked = [...new Set([...body.matchAll(/speccode ([a-z-]+)/g)].map((m) => m[1]))].sort();
+  assert.deepEqual(invoked, ['default-branch', 'lint-state', 'list-memory', 'read-config', 'reconcile', 'resolve-worktree-dir'], 'status invokes only read verbs (plus reconcile --advance-pr)');
+  assert.ok(!/write-state|write-memory|write-config|backup-config|delete-state|rename-memory/.test(body), 'no write verb is named at all');
+  assert.equal(countIn(body, 'purge-memory'), 1, 'purge-memory appears only as the clean-up hint');
+  assert.ok(!/pending_operation/.test(body), 'status no longer renders pending_operation');
+  assert.ok(!/feature-progress/.test(body), 'status derives progress from the checklist, not from feature-progress');
+  assert.ok(!/--squash/.test(md), 'status never squashes');
+  // every --grep site is the anchored form inside one code span
+  const grepSites = [...md.matchAll(/`([^`\n]*--grep[^`\n]*)`/g)].map((m) => m[1]);
+  assert.equal(grepSites.length, countIn(md, '--grep'), 'every --grep sits inside one code span');
+  assert.equal(countIn(md, '--grep'), 1, 'exactly one --grep site');
+  const grepArgs = grepSites.flatMap((site) => site.match(/--grep='[^']*'/g) || []);
+  assert.equal(grepArgs.length, countIn(md, '--grep'), 'every --grep takes a quoted pattern');
+  for (const arg of grepArgs) {
+    assert.ok(/^--grep='\^Speccode-Sub: [^`'$]+\$'$/.test(arg), `anchored form, got: ${arg}`);
+  }
+  // the three locations come in a fixed order and the transitional block sits after all of them
+  const at = (heading) => { const i = md.indexOf(heading); assert.ok(i !== -1, `section present: ${heading}`); return i; };
+  const order = ['## 前置', '## 子变更内', '## feature 内', '## 总览', '## 过渡期块', '## 护栏'].map(at);
+  assert.ok(order.every((v, k) => k === 0 || v > order[k - 1]), 'sections run 前置 → 子变更内 → feature 内 → 总览 → 过渡期块 → 护栏');
+  assert.ok(md.slice(at('## 过渡期块'), at('## 护栏')).includes('lite 模式跳过'), 'the transitional block is skipped in lite mode');
+  const trans = md.slice(at('## 过渡期块'), at('## 护栏'));
+  assert.ok(!/lite 模式下本块/.test(trans), 'the transitional block never runs in lite mode');
+  assert.ok(!trans.includes('config 摘要'), 'the config summary is not a state line — printed in every mode, outside the transitional block');
+  // 前置 steps run in a fixed order
+  const pre = md.slice(at('## 前置'), at('## 子变更内'));
+  const po = ['0. **lite 门**', '1. `speccode read-config', '2. 取主仓根与分支', '3. **清单解析**', '4. **在飞 feature**', '5. **落地判定**', '6. **位置判定**'].map((x) => pre.indexOf(x));
+  assert.ok(po.every((i) => i !== -1) && po.every((v, k) => k === 0 || v > po[k - 1]), '前置 runs lite 门 → read-config → roots → parse → in-flight → landed → position');
+  // the feature 内 report items run in a fixed order
+  const fin = md.slice(at('## feature 内'), at('## 总览'));
+  const fo = ['1. **进度**', '2. **一致性**', '3. **待确认条目**', '4. **在飞的子变更 worktree**', '5. **测试分支**', '6. **下一步**'].map((x) => fin.indexOf(x));
+  assert.ok(fo.every((i) => i !== -1) && fo.every((v, k) => k === 0 || v > fo[k - 1]), 'feature 内 runs 进度 → 一致性 → 待确认 → worktree → 测试分支 → 下一步');
+});
+
+test('the confirmation gates read the checklist on the feature branch and block on pending entries', () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const fw = readFileSync(join(skillsDir, 'finishing-worktree', 'SKILL.md'), 'utf8');
+  const gate = fw.indexOf('## 确认门禁(落地前,两条路径共用)');
+  assert.ok(gate !== -1, 'finishing-worktree has a confirmation gate section');
+  assert.ok(fw.indexOf('## 推导进度') < gate && gate < fw.indexOf('## 变更文档检查'), 'the gate runs after progress is derived and before any landing step');
+  assert.equal(countIn(fw, '## 确认门禁'), 1, 'exactly one confirmation gate section');
+  for (const kept of [
+    '`git -C <主仓根> show <目标分支>:speccode/features/<父 slug>/feature.md`',
+    '归属 = 紧跟复选框的括号标签 `(<子 slug>)`', 'MUST NOT 用正文里的子变更名推断',
+    '带本子变更标签的条目非空 → 阻止,逐条列出',
+    '提示「先在 feature 分支上确认(改 `- [x]`)或驳回(改 `- [x]` 并以「已驳回:」开头),路径限定提交后重跑」并退出,MUST NOT 自动改清单,MUST NOT 进入任何合并路径',
+    '无标签的待确认条目不拦落地,只在报告里提示「feature 级待确认 N 条,发 PR 前须清零」', '括号里不是本子变更 slug 的条目(其他子变更的标签或无法归属)同样不拦落地,另计「其他子变更待确认 M 条」', '每次运行重新读取(无状态)',
+    // final review B (landing-era clauses restated by the deltas)
+    '该提交 MUST NOT 写进清单的变更记录。', '→ 用户逐字输入 `discard` → 「清理」', '失败 → 展示摘要并停止,不进入落地。', '用户确认才继续,警告不硬阻断', '失败 → 停止,保留现场',
+    '7. **保留 worktree**:不合并不清理,state 不动,清单行不动(`testing` 行不翻回、不翻 `done`)', '回写已做,清理未做 | 复测 → 清理 → 收尾 |', 'MUST NOT 创建提交或改动任何文件', '展示分支名、完整 commit 列表、worktree 路径 → 用户逐字输入 `discard`',
+    '| 无 trailer,子变更分支存在 | 尚未落地 | 确认门禁 → 变更文档检查 → 测试门禁 → squash → … |',
+    '**先经「确认门禁」,仍 MUST 经「变更文档检查」与「全量测试门禁」**',
+    '- 确认门禁只读:MUST NOT 自动改清单,归属只看括号标签。',
+    '→ 文件不存在(没有清单的旧式 feature,或目标为 trunk)→ 跳过本节;否则只取「变更记录」段里以 `- [ ]` 开头的行',
+    '(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<子 slug>`)',
+    '丢弃不翻清单行;要取消该子变更,再按清单「约定」在 feature 分支上把行改成 `cancelled` 并写一条带标签的变更记录条目(同一提交,路径限定)。',
+  ]) assert.ok(fw.includes(kept), `finishing-worktree must say: ${kept}`);
+  assert.ok(!fw.includes('跳过「确认门禁」'), 'no path is excluded from the confirmation gate');
+  const ff = readFileSync(join(skillsDir, 'finishing-feature', 'SKILL.md'), 'utf8');
+  for (const kept of [
+    '2. **待确认门禁**:读同一清单的「变更记录」段:任何以 `- [ ]` 开头的条目(有无归属标签都算)非空 → 阻止,逐条列出并标注归属(括号标签里的子变更;无标签 = feature 级)',
+    '提示「先在 feature 分支上确认(改 `- [x]`)或驳回(改 `- [x]` 并以「已驳回:」开头),路径限定提交后重跑」。MUST NOT 自动改清单。', '补齐」。MUST NOT 自动改清单。',
+    '落在「无清单」那一行时只执行第 4 条',
+    '读清单前先按护栏确认检出无未提交改动(编号 feature:整个 worktree;旧式:`speccode/features/<父 slug>` 下),有 → 报告并停止', '各条逐项检查,汇总全部未过项后一次列出并退出(第 3 条的补记例外照该条:列出后经用户确认再补记、重跑)',
+    '残留 worktree → 提示先清理', '任一 `pending` / `in_progress` / `pr_open` → 阻止并列出', '有 trailer 而清单行不是 `done` → 同样阻止并列出', '清单说 `done` 而无 trailer → 阻止,逐行列出',
+    '里每个分支名都 MUST 对应一个 `done` 行', '(有 slug 无子 state = `pending`)',
+    '- MUST NOT 在清单门禁、待确认门禁或 state 门禁未过时归档或建 PR。',
+  ]) assert.ok(ff.includes(kept), `finishing-feature must say: ${kept}`);
+  const items = ['1. **清单门禁**', '2. **待确认门禁**', '3. **不一致即阻止**', '4. **过渡期 state 门禁**'].map((s) => ff.indexOf(s));
+  assert.ok(items.every((i) => i !== -1) && items.every((v, k) => k === 0 || v > items[k - 1]), 'the gate items run 清单门禁 → 待确认门禁 → 不一致即阻止 → state 门禁');
+  assert.ok(!ff.includes('2. **不一致即阻止**') && !ff.includes('3. **过渡期 state 门禁**'), 'the old numbering is gone');
+  // every numbered cross-reference points at the item it names: the renumbering moved 不一致即阻止 to 3 and the state gate to 4
+  for (const kept of ['(有 trailer 而表为空按第 3 条反向检查阻止)', '只跑「门禁」第 4 条(过渡期 state 门禁)']) {
+    assert.ok(ff.includes(kept), `finishing-feature cross-reference must say: ${kept}`);
+  }
+  for (const stale of ['按第 2 条反向检查', '只跑「门禁」第 3 条', '只执行第 3 条']) assert.ok(!ff.includes(stale), `stale gate-item number is gone: ${stale}`);
+  assert.ok(ff.includes('两道门禁都过才放行'), 'the checklist side and the state side both have to pass');
+  const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
+  assert.equal(tpl.split('\n').filter((l) => l.startsWith('## ')).length, 5, 'the template keeps its five sections');
+  for (const kept of [
+    '- **变更记录**:条目形如 `- [ ] (<子 slug>) <YYYY-MM-DD> <改了什么、为什么、影响谁>`',
+    '确认改 `- [x]`,驳回改 `- [x]` 并以「已驳回:」开头(条目保留)',
+    'testing 把合入测试分支的行翻成 `testing`,finishing-worktree 把落地的行翻成 `done`;`cancelled` 只经 feature 分支上的显式编辑',
+    '已落地的行不能取消',
+    '- **测试来源**:(待填写', '- **测试命令**:(待填写',
+    '括号里的 slug 把条目归属到该子变更(`<子 slug>` = 清单「子变更」列的值),无标签 = feature 级;', '状态表的增/改/删与其记录条目在同一个提交里写全',
+    '再由 creating-worktree 在创建子变更时翻成 `in_progress` 并填上分支名;', '由 creating-feature 在创建时预填(`planned` 行,来自探索结论里列出的子变更)',
+    '子变更执行中产生的裁决由做出裁决的会话以带标签的条目直接写到 feature 分支(路径限定提交)。',
+    '子变更落地前,它的待确认条目必须清零(`finishing-worktree`);发 PR 前,全表必须清零(`finishing-feature`)。',
+    '(先经 finishing-worktree 的丢弃路径清理其 worktree 与分支,再改行并写一条带该子变更 slug 标签的变更记录条目,同一提交,路径限定)',
+    '确认与驳回都只在 feature 分支上改(路径限定提交;驳回要写明后续处理),不在子变更 worktree 里改;',
+    '不在子变更 worktree 里改手里的副本', '**已落地的子变更**不能改删,只能新增一个子变更去修正',
+  ]) assert.ok(tpl.includes(kept), `template must say: ${kept}`);
+});
+
+test('docs describe change records, confirmation gates and the new status', () => {
+  const agents = readFileSync(join(__dirname, '..', 'AGENTS.md'), 'utf8');
+  for (const kept of ['**变更记录与 status 只读派生**', '`- [ ] (<子 slug>) <YYYY-MM-DD> …`', '两者 MUST NOT 自动改清单', '按位置自适应(子变更内 / feature 内 / 总览)',
+    '`finishing-worktree` 落地前拦本子变更的待确认条目,`finishing-feature` 拦全表', '无标签 = feature 级(只拦 `finishing-feature` 的 PR)',
+    '当前分支上有清单 → feature 内;被在飞 feature 的清单分支列收录 → 子变更内;否则总览', '并以「已驳回:」开头且保留', ',只读;过渡期的 state 行', 'lite 模式跳过',
+    '确认与驳回都只在 feature 分支上改(路径限定提交)', '`status` 例外:派生报告之后才在「过渡期块」里对账,lite 模式不对账',
+    // final review A (stale siblings) + B (polarity)
+    '`/speccode:status` 不再从 children / state 渲染,改按清单与 trailer 派生', '且「变更记录」无待确认条目(过渡期同时看父实体 children 全 completed)',
+    '清单行状态词表 `planned | in_progress | testing | done | cancelled`', '数据全部来自 git 与清单文档,位置判定也按清单(',
+    '`finishing-worktree` 经 `git show` 读 feature 分支上的清单,`finishing-feature` 在 feature 的检出里读']) {
+    assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
+  }
+  const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
+  for (const kept of ['**BREAKING** `/speccode:status` 输出改版', '变更记录条目规则与两道确认门禁', '不再按 state 渲染分支列表与 `pending_operation`', '两者都不自动改清单',
+    '升级路径:依赖旧输出格式的脚本改为读清单文档', '按剩余 `planned` 行分别引导', 'lite 模式跳过',
+    '两者都只在 feature 分支上以路径限定提交改', '先经丢弃路径清理,再改行 `cancelled` + 带标签的记录(同一提交,路径限定;已落地的行不能取消)',
+    '驳回改 `- [x]` 并以「已驳回:」开头且保留', '无标签 = feature 级;确认改', 'config 摘要仍在(派生报告末尾,lite 也打印)']) {
+    assert.ok(changelog.includes(kept), `CHANGELOG must say: ${kept}`);
+  }
+});
+
+test('testing guides the feature-only path by the remaining planned rows, exactly once', () => {
+  const md = testingSkill();
+  assert.equal(countIn(md, 'finishing-feature'), 1, 'finishing-feature is mentioned once only: the feature-only path with no planned row left');
+  assert.ok(md.includes('没有 → 引导 `/speccode:finishing-feature`;未通过'), 'the suggestion is conditional on there being no planned row');
+});
+
+test('change records in a real repo: entries are read from the 变更记录 section only, attributed by their bracket tag, and the two gates block or pass accordingly', () => {
+  const repo = realpathSync(makeRepo());
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  const wtDir = join(repo, '.speccode', 'worktrees');
+  const feature = 'feature/a1b2c3d4-checkout-flow';
+  const slug = 'a1b2c3d4-checkout-flow';
+  const rel = `speccode/features/${slug}/feature.md`;
+  sh(repo, 'worktree', 'add', join(wtDir, feature), '-b', feature, trunk);
+  const featureWt = join(wtDir, feature);
+  const writeChecklist = (records) => {
+    mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
+    writeFileSync(join(featureWt, rel), [
+      `# feature/${slug} — 清单文档`, '', '## 约定', '', '- **写入方式**:只经 feature worktree 修改。',
+      '- [ ] 这一行在约定段,不是变更记录', '', '## 子变更状态表', '', '| 子变更 | 分支 | 依赖 | 状态 | 说明 |', '|---|---|---|---|---|', '',
+      '## 留给 proposing 的细节', '', '## 变更记录', '', ...records, '',
+    ].join('\n'));
+  };
+  const commitChecklist = (msg) => { sh(featureWt, 'add', 'speccode/features'); sh(featureWt, 'commit', '-m', msg, '--', rel); };
+  writeChecklist([
+    '- 2026-12-01 建立需求。',
+    '- [ ] (a1b2c3d4-cart) 2026-12-01 改为按数量折扣,影响 cart 与 pay。',
+    '- [ ] (a1b2c3d4-pay) 2026-12-01 支付网关换成 B,只影响 pay。',
+    '- [ ] 2026-12-01 范围调整:去掉礼盒包装(正文提到 a1b2c3d4-gift-wrap,但没有标签)。',
+    '- [x] (a1b2c3d4-cart) 2026-11-30 购物车上限改为 99。',
+    '- [x] (a1b2c3d4-pay) 已驳回:保留旧网关(2026-11-30)。',
+  ]);
+  commitChecklist('docs(speccode): checklist with change records');
+  // the gates read the checklist FROM THE BRANCH, never the working copy
+  const onBranch = () => sh(repo, 'show', `${feature}:${rel}`);
+  const parsed = parseChecklist(onBranch());
+  assert.deepEqual(parsed.pending.map((e) => e.tag), ['a1b2c3d4-cart', 'a1b2c3d4-pay', null], 'three pending entries: two tagged, one feature level; the 约定 line is not a record');
+  assert.equal(parsed.confirmed.length, 2, 'the ticked entry and the rejected entry both count as confirmed');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-cart'), 'BLOCK: 1 pending for a1b2c3d4-cart');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-pay'), 'BLOCK: 1 pending for a1b2c3d4-pay');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-gift-wrap'), 'PASS (feature 级待确认 1 条)', 'an entry that merely mentions the sub-change in its text does not belong to it');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-tip'), 'PASS (feature 级待确认 1 条)');
+  assert.equal(featureGate(onBranch()), 'BLOCK: 3 pending');
+  // an uncommitted edit of the working copy changes nothing the gates see — and the two sources now DISAGREE,
+  // so a gate reading the wrong one gives the wrong answer
+  writeChecklist(['- 2026-12-01 建立需求。']);
+  const workingCopy = readFileSync(join(featureWt, rel), 'utf8');
+  assert.equal(parseChecklist(workingCopy).pending.length, 0, 'the working copy shows no pending entry');
+  assert.equal(featureGate(workingCopy), 'PASS', 'a gate reading the working copy would let the PR through');
+  assert.equal(featureGate(onBranch()), 'BLOCK: 3 pending', 'a gate reading the branch still blocks');
+  sh(featureWt, 'checkout', '--', rel);
+  // no checklist on the branch → the gates skip (null is what a failed git show yields)
+  const mdOn = (branch) => { const r = run(repo, 'show', `${branch}:${rel}`); return r.status === 0 ? r.stdout : null; };
+  assert.equal(mdOn(trunk), null, 'trunk has no checklist for this feature');
+  assert.equal(landingGate(mdOn(trunk), 'a1b2c3d4-cart'), 'SKIP: no checklist');
+  assert.equal(featureGate(mdOn(trunk)), 'SKIP: no checklist');
+  // confirm cart's entry on the feature branch (path-limited commit) → cart may land, the PR gate still blocks
+  writeChecklist([
+    '- 2026-12-01 建立需求。',
+    '- [x] (a1b2c3d4-cart) 2026-12-01 改为按数量折扣,影响 cart 与 pay。',
+    '- [ ] (a1b2c3d4-pay) 2026-12-01 支付网关换成 B,只影响 pay。',
+    '- [ ] 2026-12-01 范围调整:去掉礼盒包装(正文提到 a1b2c3d4-gift-wrap,但没有标签)。',
+  ]);
+  commitChecklist('docs(speccode): checklist - confirm a1b2c3d4-cart');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-cart'), 'PASS (feature 级待确认 1 条)');
+  assert.equal(featureGate(onBranch()), 'BLOCK: 2 pending');
+  // reject pay's entry: ticked, marked 已驳回, kept
+  writeChecklist([
+    '- 2026-12-01 建立需求。',
+    '- [x] (a1b2c3d4-cart) 2026-12-01 改为按数量折扣,影响 cart 与 pay。',
+    '- [x] (a1b2c3d4-pay) 已驳回:保留旧网关。',
+    '- [ ] 2026-12-01 范围调整:去掉礼盒包装(正文提到 a1b2c3d4-gift-wrap,但没有标签)。',
+  ]);
+  commitChecklist('docs(speccode): checklist - reject a1b2c3d4-pay');
+  assert.equal(landingGate(onBranch(), 'a1b2c3d4-pay'), 'PASS (feature 级待确认 1 条)');
+  assert.equal(parseChecklist(onBranch()).confirmed.filter((e) => e.text.startsWith('已驳回:')).length, 1, 'the rejected entry is kept');
+  assert.equal(featureGate(onBranch()), 'BLOCK: 1 pending');
+  // the feature-level entry gates the PR only
+  writeChecklist(['- 2026-12-01 建立需求。', '- [x] (a1b2c3d4-cart) 2026-12-01 改为按数量折扣,影响 cart 与 pay。', '- [x] (a1b2c3d4-pay) 已驳回:保留旧网关。', '- [x] 2026-12-01 范围调整:去掉礼盒包装。']);
+  commitChecklist('docs(speccode): checklist - confirm the feature-level entry');
+  assert.equal(featureGate(onBranch()), 'PASS');
+  sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('in-flight features are the local branches that carry a checklist, wherever status runs: discovery, progress and the position rule', () => {
+  const repo = realpathSync(makeRepo());
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  const wtDir = join(repo, '.speccode', 'worktrees');
+  const A = 'feature/a1b2c3d4-checkout-flow';
+  const cart = 'worktree/a1b2c3d4-cart';
+  const B = 'feature/legacy-shop';
+  const C = 'chore/20261201-cleanup';
+  const D = 'feature/beefcafe-archived-flow';
+  const makeFeature = (branch, rows, archive) => {
+    const slug = branch.slice(branch.indexOf('/') + 1);
+    const dir = join(wtDir, branch);
+    sh(repo, 'worktree', 'add', dir, '-b', branch, trunk);
+    mkdirSync(join(dir, 'speccode', 'features', slug), { recursive: true });
+    writeFileSync(join(dir, 'speccode', 'features', slug, 'feature.md'), [
+      `# feature/${slug} — 清单文档`, '', '## 约定', '', '## 子变更状态表', '', '| 子变更 | 分支 | 依赖 | 状态 | 说明 |', '|---|---|---|---|---|',
+      ...rows.map((r) => `| ${r[0]} | ${r[1]} | — | ${r[2]} | |`), '', '## 留给 proposing 的细节', '', '## 变更记录', '', '- 2026-12-01 建立需求。', '- [ ] (x) 2026-12-01 一条待确认。', '',
+    ].join('\n'));
+    sh(dir, 'add', 'speccode/features'); sh(dir, 'commit', '-m', `checklist ${slug}`, '--', 'speccode/features');
+    if (archive) {
+      mkdirSync(join(dir, 'speccode', 'archive'), { recursive: true });
+      sh(dir, 'mv', `speccode/features/${slug}`, `speccode/archive/2026-12-01-${slug}-feature`);
+      sh(dir, 'commit', '-m', `archive ${slug}`, '--', 'speccode/features', 'speccode/archive');
+    }
+    return dir;
+  };
+  const aDir = makeFeature(A, [['a1b2c3d4-cart', cart, 'in_progress'], ['a1b2c3d4-pay', 'worktree/a1b2c3d4-pay', 'planned']], false);
+  const cartDir = join(wtDir, cart);
+  sh(repo, 'worktree', 'add', cartDir, '-b', cart, A);                          // a sub-change worktree cut from A
+  const bDir = makeFeature(B, [['legacy-pay', 'feature/legacy-pay', 'in_progress']], false);
+  sh(repo, 'branch', C, trunk);                                                   // a branch without a checklist
+  const dDir = makeFeature(D, [['beefcafe-old', 'worktree/beefcafe-old', 'done']], true);   // its checklist was archived on the branch
+  // discovery: in flight = a local branch that carries a checklist
+  const slugOf = (branch) => branch.slice(branch.indexOf('/') + 1);
+  const hasChecklist = (branch) => run(repo, 'cat-file', '-e', `${branch}:speccode/features/${slugOf(branch)}/feature.md`).status === 0;
+  const local = sh(repo, 'for-each-ref', 'refs/heads', '--format=%(refname:short)').split('\n');
+  const inFlight = local.filter((b) => b !== `test/${trunk}`).filter(hasChecklist).sort();
+  assert.deepEqual(inFlight, [A, B].sort(), 'the numbered feature and the legacy-named one are in flight; the checklist-less and the archived ones are not');
+  // progress and pending confirmations per feature, read from the branch
+  const a = parseChecklist(sh(repo, 'show', `${A}:speccode/features/${slugOf(A)}/feature.md`));
+  assert.deepEqual(a.rows.map((r) => r.state), ['in_progress', 'planned']);
+  assert.equal(a.pending.length, 1);
+  assert.equal(parseChecklist(sh(repo, 'show', `${B}:speccode/features/${slugOf(B)}/feature.md`)).rows.length, 1);
+  // the position rule: own checklist → feature 内; listed in an in-flight feature's checklist → 子变更内; else 总览
+  const position = (branch) => hasChecklist(branch) ? 'feature 内'
+    : (inFlight.some((f) => parseChecklist(sh(repo, 'show', `${f}:speccode/features/${slugOf(f)}/feature.md`)).rows.some((r) => r.branch === branch)) ? '子变更内' : '总览');
+  assert.equal(position(A), 'feature 内'); assert.equal(position(B), 'feature 内');
+  assert.equal(position(cart), '子变更内'); assert.equal(position(trunk), '总览'); assert.equal(position(C), '总览'); assert.equal(position(D), '总览');
+  assert.equal(position('feature/legacy-pay'), '子变更内', "a legacy sub-change — its branch is named like a feature — is located by its parent's checklist column");
+  assert.ok(!inFlight.includes('feature/legacy-pay'), 'the legacy sub-change is not itself a feature');
+  // sub-change worktrees are grouped under their feature by the checklist's branch column
+  const checkedOut = sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('branch refs/heads/')).map((l) => l.replace('branch refs/heads/', ''));
+  assert.deepEqual(checkedOut.filter((b) => a.rows.some((r) => r.branch === b)), [cart]);
+  for (const d of [aDir, cartDir, bDir, dDir]) sh(repo, 'worktree', 'remove', '--force', d);
+  for (const b of [cart, A, B, C, D]) sh(repo, 'branch', '-D', b);
   rmSync(repo, { recursive: true, force: true });
 });

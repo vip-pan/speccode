@@ -105,7 +105,7 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 
 ### Requirement: 对账算法
 
-每个涉及分支的命令(`/speccode:creating-worktree`、`/speccode:finishing-worktree`、`/speccode:finishing-feature`、`/speccode:status`)开头 MUST 执行「state ↔ git」对账,扫描 `git worktree list --porcelain` 与 `state/branches/*.json`,自动补齐/标记不一致项,并推进 `pr_open` 的分支。管辖识别 MUST 为路径识别:路径位于 `config.worktree_dir` 之下的 worktree 为 speccode 管辖;worktree_dir 缺失时 MUST 回退默认值 `".speccode/worktrees"`(相对路径按仓库根解析;与 `resolve-worktree-dir` 的缺省同源单常量),对账 MUST NOT 因 config 缺失而失败。分支名前缀与 ancestry 判定 MUST NOT 参与识别(v3 中 worktree↔state 为 1:1);父实体 MUST 由 state 侧识别:旧式集成分支无 worktree;编号 feature 检出在 worktree_dir 下的 worktree 里,此时该 worktree 与父实体 state 按分支名配对。
+每个涉及分支的命令(`/speccode:creating-worktree`、`/speccode:finishing-worktree`、`/speccode:finishing-feature`)开头 MUST 执行「state ↔ git」对账;`/speccode:status` MUST 先输出派生报告、再在过渡期块里对账,lite 模式(无引擎)下 MUST NOT 对账。对账扫描 `git worktree list --porcelain` 与 `state/branches/*.json`,自动补齐/标记不一致项,并推进 `pr_open` 的分支。管辖识别 MUST 为路径识别:路径位于 `config.worktree_dir` 之下的 worktree 为 speccode 管辖;worktree_dir 缺失时 MUST 回退默认值 `".speccode/worktrees"`(相对路径按仓库根解析;与 `resolve-worktree-dir` 的缺省同源单常量),对账 MUST NOT 因 config 缺失而失败。分支名前缀与 ancestry 判定 MUST NOT 参与识别(v3 中 worktree↔state 为 1:1);父实体 MUST 由 state 侧识别:旧式集成分支无 worktree;编号 feature 检出在 worktree_dir 下的 worktree 里,此时该 worktree 与父实体 state 按分支名配对。
 
 #### Scenario: worktree 在 git 中但不在 state 中
 - **WHEN** git worktree list 含路径位于 worktree_dir 之下的 worktree,但 state 中无记录
@@ -138,6 +138,10 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 #### Scenario: 遗留旧格式 state 目录完全隐形
 - **WHEN** `.speccode/state/features/`(旧格式遗留目录)存在且含 JSON 文件
 - **THEN** 对账 MUST 完全忽略该目录(不扫描、不报告 orphan、不报错),输出等价于该目录不存在
+
+#### Scenario: status 在派生报告之后对账
+- **WHEN** 执行 `/speccode:status`
+- **THEN** 命令 MUST 先输出按位置自适应的派生报告,再在标注「过渡期(state 仍在)」的过渡期块里执行对账(`--advance-pr`);lite 模式下 MUST 跳过对账并声明「lite 模式:未做对账与状态推进」
 
 ### Requirement: worktree 状态枚举
 

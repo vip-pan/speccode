@@ -99,7 +99,7 @@ echo '{"command":"testing","feature_branch":"<feature 分支>","test_branch":"<�
 - **推送后 CI**:`git -C <主仓根> push -u origin <测试分支>`(本轮重建过 → 加 `--force-with-lease`);普通推送被拒(non-fast-forward——远端还是此前某轮重建前的历史)→ 加 `--force-with-lease` 重推一次(测试分支可丢弃,远端副本不作数),仍失败才按下面报告;不轮询——打印查看方式(`gh run list --branch <测试分支>` / GitLab 流水线页),请用户回报结果;推送失败 → 报告,`result:"fail"`,停止。
 - **人工测试**:请用户在 `<测试 worktree>` 里测试并回报结果。
 
-任一项失败或用户中止 → 报告「测试未通过」并停止(清单行保持 `testing`;修复在子变更 worktree 里做,提交后重跑本命令——真实合并只带入新提交)。全部通过 → 报告「测试通过」并列出被合入的子变更,引导对每个子变更执行 `/speccode:finishing-worktree`。只合入了 `<feature 分支>` 的路径(在飞为空)没有子变更可列:通过 → 引导 `/speccode:finishing-feature`;未通过 → 引导经 `/speccode:creating-worktree` 开修复子变更(feature 分支不做实现)。第 2 项没有本轮合入:「被合入的子变更」取测试分支上已包含的子变更分支——清单「子变更状态表」分支列里的分支中,`git -C <测试 worktree> branch --merged <测试分支>` 列出的那些(该列表还含 `<测试分支>` 自身与 `<default-branch>`、`<feature 分支>` 等恰好是祖先的无关分支,一律不算),并说明它们在本轮未重新合入;有新提交的子变更分支不在列表里,那些提交不在被测内容里。结果只报告,MUST NOT 写进清单。
+任一项失败或用户中止 → 报告「测试未通过」并停止(清单行保持 `testing`;修复在子变更 worktree 里做,提交后重跑本命令——真实合并只带入新提交)。全部通过 → 报告「测试通过」并列出被合入的子变更,引导对每个子变更执行 `/speccode:finishing-worktree`。只合入了 `<feature 分支>` 的路径(在飞为空)没有子变更可列:通过 → 清单里还有 `planned` 行 → 引导下一个子变更经 `/speccode:creating-worktree` 开始,没有 → 引导 `/speccode:finishing-feature`;未通过 → 引导经 `/speccode:creating-worktree` 开修复子变更(feature 分支不做实现)。第 2 项没有本轮合入:「被合入的子变更」取测试分支上已包含的子变更分支——清单「子变更状态表」分支列里的分支中,`git -C <测试 worktree> branch --merged <测试分支>` 列出的那些(该列表还含 `<测试分支>` 自身与 `<default-branch>`、`<feature 分支>` 等恰好是祖先的无关分支,一律不算),并说明它们在本轮未重新合入;有新提交的子变更分支不在列表里,那些提交不在被测内容里。结果只报告,MUST NOT 写进清单。
 
 ## 清理(`--clean`)
 
