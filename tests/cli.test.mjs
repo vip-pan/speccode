@@ -1515,3 +1515,432 @@ test('the numbered site of creating-worktree keeps the sub-change inside the man
   for (const w of [subPath, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
   rmSync(repo, { recursive: true, force: true });
 });
+
+// Prose guards for the landing commands: presence of the load-bearing sentences, and per-site
+// counts where a single command site regressing must not stay green.
+function landingSkill(name) {
+  return readFileSync(join(__dirname, '..', 'skills', name, 'SKILL.md'), 'utf8');
+}
+const countIn = (md, s) => md.split(s).length - 1;
+
+test('finishing-worktree squashes onto the feature branch with a Speccode-Sub trailer and derives progress from git', () => {
+  const md = landingSkill('finishing-worktree');
+  for (const kept of [
+    'Speccode-Sub: <当前分支>',                                   // the trailer line, verbatim
+    "git -C <落点> log --grep='^Speccode-Sub: <当前分支>$' --format=%h", // landed = trailer on the target; ^…$ anchored (fixed-strings would still be a substring match)
+    'MUST NOT 读写 state 的 `pending_operation`',                  // stateless resume
+    '`--resume` 与不带参数的运行 MUST 走同一张表',
+    'MUST NOT 在主仓检出上 `git checkout` 编号 feature 分支',
+    '状态改成 `done`',                                            // checklist write-back
+    '-- speccode/features/<父 slug>/feature.md',                  // path-limited write-back commit
+    'MUST NOT 在用户不知情的情况下 stash',
+    'git -C <主仓根> worktree add --detach <临时目录> <目标分支>',  // fallback B, anchored
+    'merge --ff-only --autostash <落地提交>',
+    "speccode query-pr --cwd . --number <当前分支>",            // resume by head
+    'MUST NOT 写 `pending_operation`',
+  ]) assert.ok(md.includes(kept), `finishing-worktree must say: ${kept}`);
+  // every worktree removal goes through the main repo root
+  assert.equal(countIn(md, 'git -C <主仓根> worktree remove'), 2, 'both worktree removals (sub-change, temp checkout) are anchored at the main repo root');
+  assert.ok(!md.includes('`git worktree remove') && !md.includes('`worktree remove'), 'no un-anchored worktree remove');
+  assert.equal(countIn(md, 'git -C <主仓根> worktree add'), 2, 'both worktree additions (rebuild hint, temp checkout) are anchored at the main repo root');
+  assert.ok(!md.includes('`git worktree add'), 'no un-anchored worktree add');
+  assert.equal(countIn(md, 'git -C <落点> merge --squash <当前分支>'), 1, 'the squash is run in the landing checkout');
+  // every --grep sits inside one inline code span, and every such command is the anchored form without
+  // --fixed-strings (that flag only turns the regex off; the match is still a substring match)
+  const sites = [...md.matchAll(/`([^`\n]*--grep[^`\n]*)`/g)].map((m) => m[1]);
+  assert.equal(sites.length, md.split('--grep').length - 1, 'every --grep occurrence sits inside one inline code span');
+  for (const site of sites) {
+    assert.ok(!site.includes('--fixed-strings'), `no detection command uses --fixed-strings (substring match), got: ${site}`);
+    const args = site.match(/--grep='[^']*'/g) || [];
+    assert.equal(args.length, site.split('--grep').length - 1, `every --grep takes a quoted pattern, got: ${site}`);
+    for (const arg of args) {
+      assert.ok(/^--grep='\^Speccode-Sub: [^`'$]+\$'$/.test(arg), `every detection site is the anchored form, got: ${arg}`);
+    }
+  }
+  // presence alone let a single site regress: pin the trailer as a WHOLE LINE in the commit template,
+  // and count every site that must carry the no-stash prohibition
+  assert.ok(/\nSpeccode-Sub: <当前分支>\n/.test(md), 'the commit template ends with the bare trailer line (no quotes, no period)');
+  assert.ok(!/Speccode-Sub: "<当前分支>"/.test(md), 'the trailer is never quoted');
+  assert.ok(!/Speccode-Sub: <当前分支>\./.test(md), 'the trailer never ends with a period');
+  assert.equal(countIn(md, 'MUST NOT 在用户不知情的情况下 stash'), 2, 'the no-stash prohibition appears in the fallback paragraph and in the guardrails');
+  // Task 2 review (all plan defects, fixed in the plan): the shell must LEAVE the sub-change worktree
+  // before it is removed (git -C moves git's cwd, not the shell's); the trunk path still passes both
+  // gates and reaches 清理/收尾; resume-by-head precedes PR creation; the temp checkout is a defined,
+  // state-derivable location; the dirty predicate covers staged and untracked paths; the derivation
+  // rows keep the checklist condition; state → completed happens before the worktree is removed
+  const cdIdx = md.indexOf('MUST 先 `cd <主仓根>`'), firstRemove = md.indexOf('git -C <主仓根> worktree remove');
+  assert.ok(cdIdx !== -1 && cdIdx < firstRemove, 'the shell leaves the sub-change worktree before the first worktree remove');
+  assert.ok(!md.includes('cwd 已在子变更 worktree 之外'), 'the false "cwd is already outside the worktree" assertion must not come back');
+  assert.ok(md.indexOf('子分支 state 置 `completed`') < firstRemove, 'the transitional state write happens while the worktree (and its cwd) still exist');
+  for (const kept of [
+    '仍 MUST 经「变更文档检查」与「全量测试门禁」',
+    'MERGED → 「清理」(含过渡期 state 置 `completed`)→「收尾」',
+    '`--resume` 时先按 head 查 PR',
+    'MUST NOT 重复建 PR',
+    '`<临时目录>` 为绝对路径:`<worktree_dir>` 相对时是 `<主仓根>/<worktree_dir>/landing-tmp-<子 slug>`,绝对时是 `<worktree_dir>/landing-tmp-<子 slug>`',
+    'worktree remove --force <临时目录>`(不在 `git worktree list` 里则跳过',
+    'MUST NOT 按前缀批删',
+    '不做「跳过 squash 直接快进」的捷径',
+    '或旧式的 `<子 slug>`',
+    '`gh pr list --head <当前分支> --state all`',
+    '`--resume` 只认**落点上**的 trailer',
+    '`git -C <落点> diff --name-only --cached`',
+    '`git -C <落点> ls-files --others --exclude-standard`',
+    '复测一律重做',
+    '清单行未翻成 `done` 之前 MUST NOT 进入「清理」',
+    '只在落点检出上补回写',
+    '条目 `kind:"integration"`',
+    '尚未建 PR → 重新呈现三项菜单',
+    '确认已合并 → 「清理」→「收尾」→ 第 8 项',
+    '`fetch & pull` 失败仅警告,不阻断',
+    '跳过 state 置 `completed` 那一步',
+    // final review: the two main-spec behaviours the rewrite had dropped, and the commit form
+    '建议先执行 /speccode:syncing 与 /speccode:archiving',
+    '没有 `done`/`cancelled` 之外的行时建议下一步 `/speccode:finishing-feature`',
+    '本节凡 `git -C <落点>` 一律是 `git -C <临时目录>`',
+    '存在且 `speccode/changes/<slug>/` 不存在 → 通过',
+    '存在(不论归档目录是否也在)',
+    '或手工登记 state 后重跑',
+    '并列出每个子变更的状态',
+    '落地提交 MUST NOT 带路径限定',
+    '`git -C <落点> commit -m "<第一行>" -m "<来源句>" -m "Speccode-Sub: <当前分支>"`',
+    '没有条目 → 报错「子变更分支没有 state 登记,无法确定落点——请经 /speccode:creating-feature 或 /speccode:creating-worktree 创建,或手工登记 state 后重跑」',
+    '第 3 步保留了 worktree(来源不满足)→ 跳过本步',
+    '兜底时在 `<临时目录>`)上复跑',
+    ',"pr_number":<PR 号>}',
+    '冲突 → 停止并解决',
+  ]) assert.ok(md.includes(kept), `finishing-worktree must say: ${kept}`);
+  assert.ok(md.indexOf('`--resume` 时先按 head 查 PR') < md.indexOf('pr_tool 建 PR'), 'the trunk resume-by-head rule precedes PR creation');
+  assert.ok(!md.includes('跳过 squash 直接快进。'), 'no reuse shortcut for a leftover temp checkout (it would skip the re-test and could fast-forward a stale commit)');
+  // the three-option menu must be presented BEFORE anything is pushed or created, or "保留 worktree" cannot be honoured
+  assert.ok(md.indexOf('先向用户呈现第 5–7 项的三项菜单') !== -1 && md.indexOf('先向用户呈现第 5–7 项的三项菜单') < md.indexOf('同步 base'), 'the menu is presented before the sync/push/PR steps');
+});
+
+test('finishing-worktree keeps purge ahead of worktree remove and drops the pending_operation writes', () => {
+  const md = landingSkill('finishing-worktree');
+  // ordered by the COMMAND, not by the phrase: the purge step's own parenthetical mentions
+  // "worktree remove" in prose, so a phrase-based index would pass with the steps swapped
+  const purgeIdx = md.indexOf('purge-memory'), removeIdx = md.indexOf('git -C <主仓根> worktree remove');
+  assert.ok(purgeIdx !== -1 && removeIdx !== -1 && purgeIdx < removeIdx, 'purge-memory must precede worktree remove');
+  // the retired state write must not come back as an instruction (a prohibition line is fine)
+  const body = proseOf(md);
+  const mentions = body.split('\n').filter((l) => l.includes('pending_operation'));
+  assert.ok(mentions.length >= 1, 'the skill states that pending_operation is not used');
+  for (const line of mentions) assert.ok(/MUST NOT/.test(line), `every mention of pending_operation must be a prohibition, got: ${line.slice(0, 80)}`);
+  // and count occurrences on a text that still contains prohibition lines: a read instruction that
+  // shares a line with a MUST NOT, or opens with a prohibition phrase, must not slip through
+  const whole = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');
+  const occurrences = whole.split('pending_operation').length - 1;
+  const prohibitions = (whole.match(/MUST NOT (?:读写 state 的 |写 )`pending_operation`/g) || []).length;
+  assert.ok(occurrences > 0 && occurrences === prohibitions, `every occurrence of pending_operation must be a prohibition (occurrences ${occurrences}, prohibitions ${prohibitions})`);
+});
+
+test('finishing-feature gates on the checklist plus trailers, archives the checklist, and resumes by head', () => {
+  const md = landingSkill('finishing-feature');
+  for (const kept of [
+    '每行状态 MUST ∈ {`done`, `cancelled`}',
+    "git -C <feature worktree 根> log --grep='^Speccode-Sub: <该行分支列的分支名>$' --format=%h",
+    '先经 `/speccode:finishing-worktree --resume` 补齐',
+    '两道门禁都过才放行',
+    'speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+    '**绝不叠加第二个日期**',
+    'git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 slug>" -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+    'MUST NOT 读写 state 的 `pending_operation`',
+    "speccode query-pr --cwd . --number <feature 分支>",
+    'MUST NOT 创建 `-complete` 分支',
+    'HEAD MUST 已在 trunk',
+  ]) assert.ok(md.includes(kept), `finishing-feature must say: ${kept}`);
+  assert.equal(countIn(md, 'git -C <主仓根> worktree remove'), 1, 'the feature worktree removal is anchored at the main repo root');
+  // every --grep sits inside one inline code span, and every such command is the anchored form without
+  // --fixed-strings (that flag only turns the regex off; the match is still a substring match)
+  const sites = [...md.matchAll(/`([^`\n]*--grep[^`\n]*)`/g)].map((m) => m[1]);
+  assert.equal(sites.length, md.split('--grep').length - 1, 'every --grep occurrence sits inside one inline code span');
+  for (const site of sites) {
+    assert.ok(!site.includes('--fixed-strings'), `no detection command uses --fixed-strings (substring match), got: ${site}`);
+    const args = site.match(/--grep='[^']*'/g) || [];
+    assert.equal(args.length, site.split('--grep').length - 1, `every --grep takes a quoted pattern, got: ${site}`);
+    for (const arg of args) {
+      assert.ok(/^--grep='\^Speccode-Sub: [^`'$]+\$'$/.test(arg), `every detection site is the anchored form, got: ${arg}`);
+    }
+  }
+  assert.ok(!md.includes('`git checkout <default-branch>`'), 'no bare checkout of the default branch (the legacy form is written as git -C <主仓根> checkout <default-branch>)');
+  assert.equal(countIn(md, 'git -C <主仓根> worktree add'), 0, 'finishing-feature never adds a worktree');
+  // pin the sentences a MUST→SHOULD or a dropped suffix would weaken, not just their keywords
+  assert.ok(md.includes('每个 `done` 行 MUST 能在 feature 分支上找到对应 trailer'), 'the trailer check for done rows is a MUST');
+  assert.ok(md.includes('目标目录 `speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`'), 'the archive target directory is defined with the -feature suffix');
+  assert.ok(md.includes('每行状态 MUST ∈ {`done`, `cancelled`};'), 'the row-state set is closed (no in_progress)');
+  // controller pre-check against the Task 2 review findings (same author, same blind spots): the shell
+  // must LEAVE the feature worktree before it is removed and every --cwd . step must precede the
+  // removal; resume enters at the poll by head; the reverse trailer check has an executable command;
+  // <default-branch> is bound before use; the legacy switch-back and the trunk sync are anchored
+  const firstRemove = md.indexOf('git -C <主仓根> worktree remove');
+  const cdIdx = md.indexOf('MUST 先 `cd <主仓根>`');
+  assert.ok(cdIdx !== -1 && cdIdx < firstRemove, 'the shell leaves the feature worktree before it is removed');
+  for (const step of ['delete-state', 'purge-memory', 'onFeatureFinished']) {
+    assert.ok(md.indexOf(step) !== -1 && md.indexOf(step) < firstRemove, `${step} runs while the feature worktree (and its cwd) still exist`);
+  }
+  for (const kept of [
+    '跳过门禁、归档与第 1–4 项,直接从第 5 项的轮询继续',
+    "git -C <feature worktree 根> log --format='%(trailers:key=Speccode-Sub,valueonly)'",
+    '运行 `speccode default-branch --cwd .` 取 `branch` 字段,记作 `<default-branch>`',
+    '续跑时经 pr_tool 按 head 查号',
+    '`gh pr list --head <feature 分支> --state all`',
+    'git -C <主仓根> checkout <default-branch>',
+    'MUST NOT 自动再建一个',
+    '(失败仅警告,不阻断)',
+  ]) assert.ok(md.includes(kept), `finishing-feature must say: ${kept}`);
+  // Task 3 review (all plan defects): merged-on-resume goes to 收尾, not "report and exit"; the reverse
+  // trailer check is scoped to THIS feature (git log without a range walks into trunk's history); legacy
+  // switches back to trunk before branch -D; derive BEFORE the gates (the checklist is gone after the
+  // archive); UNKNOWN row; dirty guard scoped per path; menu before push/PR; pre-trailer rows backfilled
+  // only on explicit confirmation; the small executable gaps (mkdir/cp anchor, onPrOpened command, child
+  // state lookup, HEAD not on trunk, half-done cleanup, not-landed hint)
+  assert.ok(!md.includes('报告「feature 已交付」并退出'), 'a merged PR on resume must run 收尾, not report and exit');
+  for (const kept of [
+    '直接进「收尾」(从第 0 步 `cd <主仓根>` 开始',
+    '只核对以 `worktree/<父编号>-` 开头的分支名',
+    "log origin/<default-branch>..HEAD --format='%(trailers:key=Speccode-Sub,valueonly)'",
+    '`branch -D` 之前 MUST 先按第 5 步切回 `<default-branch>`',
+    '本节在「推导进度」表落在「清单目录存在(未归档)」且去向为「门禁 → 归档 → 建 PR」的那一行时全部执行',
+    '按 head 查不到 PR(`state` 为 `UNKNOWN` 或 `ok:false`)',
+    '仅当 `git -C <主仓根> status --porcelain -- speccode/features/<父 slug>` 非空时停止',
+    'commit --allow-empty -m "chore: record landed sub-change (<分支名>)"',
+    '先向用户呈现第 5–7 项的三项菜单',
+    'mkdir -p <feature worktree 根>/speccode/archive',
+    'cp -R <feature worktree 根>/speccode/features/<父 slug>/. ',
+    '| speccode run-hook --cwd . --event onPrOpened',
+    '省略时连同前面的逗号一起去掉',
+    '旧式 → `features` 里 `branch` 以 `/<slug>` 结尾的条目',
+    'MUST NOT 改变既有检出的 HEAD',
+    '视为收尾进行到一半',
+    '提示先经 `/speccode:finishing-worktree` 完成该子变更',
+    '清单为空(没有数据行)且 feature 分支上没有本 feature 的 trailer → 放行',
+    // re-review: no menu bypass after 保留 worktree; pathspec on the backfill commit; the half-done
+    // rerun; the no-checklist legacy feature; origin ref fallback; archive overwrite rule
+    '尚未建 PR → 回到「单 PR 流程」开头(重新呈现三项菜单',
+    '-m "Speccode-Sub: <分支名>" -- speccode/features/<父 slug>`',
+    '等于当前检出根 `$(git rev-parse --show-toplevel)` 的那一项不算',
+    '或查到的 PR 已关闭未合并(`CLOSED`)',
+    '清单未归档却有开着的 PR(异常)',
+    '清单未归档却有已合并的 PR(异常)',
+    'MUST NOT 归档或再建',
+    'MUST NOT 自动归档或再建',
+    '旧式集成分支无 worktree,跳过 worktree remove;否则',
+    '从第 0 步 `cd <主仓根>` 开始,第 1 步已做过则跳过',
+    '清单目录与归档目录都不存在(清单机制之前创建的旧式集成分支)',
+    '`MERGED` → 同第 1 行进「收尾」',
+    '查不到 → 同第 4 行的三选一',
+    '向用户确认这是收尾进行到一半',
+    '补记前 `git -C <feature worktree 根> status --porcelain -- speccode/features/<父 slug>` 非空',
+    '不存在时先 `git -C <主仓根> fetch origin <default-branch>`',
+    '同名文件以现清单为准',
+    '已在第 4 步切回的只做 `fetch` + `pull`',
+    '清单目录不存在(无清单的旧式集成分支)→ 跳过归档',
+  ]) assert.ok(md.includes(kept), `finishing-feature must say: ${kept}`);
+  assert.ok(md.indexOf('## 推导进度') < md.indexOf('## 门禁'), 'progress is derived before the gates run (the checklist no longer exists after the archive)');
+  assert.ok(md.indexOf('先向用户呈现第 5–7 项的三项菜单') < md.indexOf('同步 base'), 'the menu is presented before the sync/push/PR steps');
+});
+
+test('finishing-feature never instructs a pending_operation write or a -complete branch', () => {
+  const md = landingSkill('finishing-feature');
+  const body = proseOf(md);
+  const mentions = body.split('\n').filter((l) => l.includes('pending_operation'));
+  assert.ok(mentions.length >= 1, 'the skill states that pending_operation is not used');
+  for (const line of mentions) assert.ok(/MUST NOT/.test(line), `every mention of pending_operation must be a prohibition, got: ${line.slice(0, 80)}`);
+  // and count occurrences on a text that still contains prohibition lines: a read instruction that
+  // shares a line with a MUST NOT, or opens with a prohibition phrase, must not slip through
+  const whole = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');
+  const occurrences = whole.split('pending_operation').length - 1;
+  const prohibitions = (whole.match(/MUST NOT (?:读写 state 的 |写 )`pending_operation`/g) || []).length;
+  assert.ok(occurrences > 0 && occurrences === prohibitions, `every occurrence of pending_operation must be a prohibition (occurrences ${occurrences}, prohibitions ${prohibitions})`);
+  // the two retired operations are named as prohibitions, never as instructions
+  assert.ok(md.includes('MUST NOT 创建 `-complete` 分支'), 'no -complete branch is ever created');
+  assert.ok(md.includes('MUST NOT 执行 `git rm --cached` 类文档剥离'), 'no document stripping');
+  for (const line of body.split('\n').filter((l) => l.includes('-complete') || l.includes('git rm --cached'))) {
+    assert.ok(/MUST NOT/.test(line), `every mention of -complete / git rm --cached must be a prohibition, got: ${line.slice(0, 80)}`);
+  }
+});
+
+// End-to-end rehearsals of the landing commands' git facts in a real temporary repository:
+// squash with a trailer inside the feature worktree, exact trailer detection, the checklist
+// write-back, the "already landed" derivation, the finishing-feature gate and the archive move.
+// They run their own git commands (the anchored forms the skills prescribe) against real repos.
+function landingRepo() {
+  // main checkout on trunk + a numbered feature worktree with a checklist + a sub-change worktree
+  const repo = realpathSync(makeRepo());
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  const mainRoot = dirname(sh(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
+  assert.equal(mainRoot, repo);
+  const feature = 'feature/a1b2c3d4-checkout-flow';
+  const sub = 'worktree/a1b2c3d4-cart';
+  const slug = 'a1b2c3d4-checkout-flow';
+  const subSlug = 'a1b2c3d4-cart';
+  sh(repo, '-C', mainRoot, 'worktree', 'add', '.speccode/worktrees/feature/a1b2c3d4-checkout-flow', '-b', feature, trunk);
+  const featureWt = join(repo, '.speccode', 'worktrees', feature);
+  mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
+  writeFileSync(join(featureWt, 'speccode', 'features', slug, 'feature.md'), [
+    `# feature/${slug} — 清单文档`, '', '## 子变更状态表', '',
+    '| 子变更 | 分支 | 依赖 | 状态 | 说明 |', '|---|---|---|---|---|',
+    `| ${subSlug} | ${sub} | — | in_progress | 购物车 |`, '',
+  ].join('\n'));
+  sh(featureWt, 'add', 'speccode/features');
+  sh(featureWt, 'commit', '-m', `docs(speccode): feature ${slug} - checklist`);
+  // the sub-change worktree is cut with the anchored form (relative paths resolve against the cwd)
+  sh(featureWt, '-C', mainRoot, 'worktree', 'add', '.speccode/worktrees/worktree/a1b2c3d4-cart', '-b', sub, feature);
+  const subWt = join(repo, '.speccode', 'worktrees', 'worktree', 'a1b2c3d4-cart');
+  writeFileSync(join(subWt, 'cart.md'), 'cart\n');
+  sh(subWt, 'add', 'cart.md'); sh(subWt, 'commit', '-m', 'feat: cart');
+  writeFileSync(join(subWt, 'cart.md'), 'cart v2\n');
+  sh(subWt, 'commit', '-am', 'feat: cart v2');
+  return { repo, trunk, mainRoot, feature, sub, slug, subSlug, featureWt, subWt };
+}
+
+test('landing a sub-change: squash with the Speccode-Sub trailer inside the feature worktree, then exact detection and the checklist write-back', () => {
+  const { repo, trunk, mainRoot, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo();
+  const landed = (ref) => sh(ref, 'log', `--grep=^Speccode-Sub: ${sub}$`, '--format=%h');
+  // before: no trailer on the feature branch; the sub-change branch is an ancestor (not landed)
+  assert.equal(landed(featureWt), '', 'nothing landed yet');
+  // the squash, in the feature worktree, with the trailer (finishing-worktree "squash 并提交")
+  sh(featureWt, 'merge', '--squash', sub);
+  sh(featureWt, 'commit', '-m', `feat: add cart (${sub})\n\nSub-change of ${feature}, squashed from ${sub}.\n\nSpeccode-Sub: ${sub}`);
+  const tip = sh(featureWt, 'rev-parse', '--short', 'HEAD');
+  // exact detection: hits the landing commit. The hazardous direction is a sibling whose title
+  // STARTS WITH this one (cart2 after cart, or cart after cart2): the query for `cart` must return
+  // only cart's commit, never cart2's — the skill derives "already landed" from this query, so a
+  // false positive would skip the squash, flip the row to done and delete the worktree.
+  assert.equal(landed(featureWt), tip, 'the trailer is found on the feature branch');
+  const sibling = 'worktree/a1b2c3d4-cart2';
+  sh(featureWt, 'commit', '--allow-empty', '-m', `feat: cart2 (${sibling})\n\nSub-change of ${feature}, squashed from ${sibling}.\n\nSpeccode-Sub: ${sibling}`);
+  assert.equal(landed(featureWt), tip, 'a landed sibling whose title starts with this one is NOT matched');
+  assert.equal(sh(featureWt, 'log', `--grep=^Speccode-Sub: ${sibling}$`, '--format=%s').trim(), `feat: cart2 (${sibling})`, 'and the sibling is found by its own query');
+  // control: --fixed-strings only disables regex, it is still a substring match — this is why the
+  // skill MUST NOT use it
+  assert.notEqual(sh(featureWt, 'log', '--fixed-strings', `--grep=Speccode-Sub: ${sub}`, '--format=%h'), tip, '--fixed-strings would wrongly match the sibling too');
+  assert.deepEqual(sh(featureWt, 'log', '--format=%(trailers:key=Speccode-Sub,valueonly)').split('\n').map((l) => l.trim()).filter(Boolean).sort(), [sub, sibling].sort(), 'git reads both trailers back');
+  // ancestry is useless after a squash — the trailer is the only link (sh throws on a non-zero exit)
+  let ancestor = true; try { sh(featureWt, 'merge-base', '--is-ancestor', sub, feature); } catch { ancestor = false; }
+  assert.equal(ancestor, false, 'the sub-change branch is not an ancestor of the feature after the squash');
+  // the main checkout never moved
+  assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), trunk);
+  // checklist write-back: the row flips to done, committed with a path limit
+  const checklistPath = join(featureWt, 'speccode', 'features', slug, 'feature.md');
+  let checklist = readFileSync(checklistPath, 'utf8');
+  checklist = checklist.replace(`| ${subSlug} | ${sub} | — | in_progress | 购物车 |`, `| ${subSlug} | ${sub} | — | done | 购物车 |`);
+  writeFileSync(checklistPath, checklist);
+  sh(featureWt, 'add', 'speccode/features');
+  sh(featureWt, 'commit', '-m', `docs(speccode): checklist ${slug} - land a1b2c3d4-cart`, '--', `speccode/features/${slug}/feature.md`);
+  assert.ok(sh(featureWt, 'show', `${feature}:speccode/features/${slug}/feature.md`).includes(`| done | 购物车 |`), 'the row is done on the feature branch');
+  // cleanup, then the "already landed" derivation holds: trailer present, worktree gone
+  sh(repo, 'worktree', 'remove', '--force', subWt);
+  sh(repo, 'branch', '-D', sub);
+  assert.notEqual(landed(featureWt), '');
+  assert.ok(!existsSync(subWt), 'the sub-change worktree is gone');
+  assert.ok(existsSync(featureWt), 'the feature worktree stays');
+  sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('the old landing form is refused by git when the feature is checked out in its own worktree', () => {
+  const { repo, trunk, feature, featureWt } = landingRepo();
+  const r = spawnSync('git', ['checkout', feature], { cwd: repo, encoding: 'utf8' });
+  assert.notEqual(r.status, 0, 'git refuses to check out a branch that is held by another worktree');
+  assert.match(r.stderr, /already used by worktree/);
+  assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), trunk, 'the main checkout is unchanged');
+  sh(repo, 'worktree', 'remove', '--force', join(repo, '.speccode', 'worktrees', 'worktree', 'a1b2c3d4-cart'));
+  sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', 'worktree/a1b2c3d4-cart');
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('the finishing-feature gate: every row done or cancelled, every done row with its trailer; the four cases and the empty table', () => {
+  const { repo, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo();
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  const sibling = 'worktree/a1b2c3d4-cart2';
+  const siblingSlug = 'a1b2c3d4-cart2';
+  const checklistPath = join(featureWt, 'speccode', 'features', slug, 'feature.md');
+  const landedOnFeature = (branch) => sh(featureWt, 'log', `--grep=^Speccode-Sub: ${branch}$`, '--format=%h') !== '';
+  const trailersOnFeature = () => sh(featureWt, 'log', '--format=%(trailers:key=Speccode-Sub,valueonly)').split('\n').map((t) => t.trim()).filter(Boolean);
+  const writeChecklist = (rows) => {
+    mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
+    writeFileSync(checklistPath, ['# feature/' + slug + ' — 清单文档', '', '## 子变更状态表', '',
+      '| 子变更 | 分支 | 依赖 | 状态 | 说明 |', '|---|---|---|---|---|', ...rows.map((r) => `| ${r[0]} | ${r[1]} | — | ${r[2]} | |`), '',
+    ].join('\n'));
+  };
+  // the gate the skill prescribes, modelled row by row (finishing-feature「门禁」第 1–2 条)
+  const gate = () => {
+    const text = readFileSync(checklistPath, 'utf8');
+    const rows = text.split('\n').filter((l) => l.startsWith('| ') && !l.startsWith('| 子变更 |') && !l.startsWith('|---'))
+      .map((l) => l.split('|').slice(1, -1).map((c) => c.trim())).filter((cells) => cells.length === 5);
+    const blocked = [];
+    for (const [subName, branch, , state] of rows) {   // cells: 子变更 | 分支 | 依赖 | 状态 | 说明
+      const landed = landedOnFeature(branch);
+      if (state === 'done' && !landed) {
+        blocked.push(`${subName}: done without trailer`);
+      } else if (state !== 'done' && landed) {
+        blocked.push(`${subName}: trailer without done`);
+      } else if (state !== 'done' && state !== 'cancelled') {
+        blocked.push(`${subName}: ${state}`);
+      }
+    }
+    // the reverse direction (finishing-feature「门禁」第 2 条): every trailer of THIS feature on the branch
+    // must map to a row — scoped to the parent id, because `git log` without a range walks into trunk's
+    // history, where other features' landing trailers live once they merge
+    const ours = trailersOnFeature().filter((t) => t.startsWith('worktree/a1b2c3d4-'));
+    const rowBranches = new Set(rows.map((r) => r[1]));
+    const orphan = ours.filter((t) => !rowBranches.has(t)).map((t) => `${t}: trailer without a row`);
+    if (!rows.length) return orphan.length ? 'BLOCK: ' + orphan.join('; ') : 'PASS: empty table';
+    blocked.push(...orphan);
+    return blocked.length ? 'BLOCK: ' + blocked.join('; ') : 'PASS';
+  };
+  // case 0: an empty table with nothing landed passes
+  writeChecklist([]);
+  assert.equal(gate(), 'PASS: empty table', 'an empty table passes');
+  // case 1: a row still in progress, nothing landed → blocks on the row state
+  writeChecklist([[subSlug, sub, 'in_progress']]);
+  assert.equal(gate(), `BLOCK: ${subSlug}: in_progress`, 'an in_progress row blocks');
+  // case 2: done without a trailer → blocks (the write-back must never run ahead of the landing)
+  writeChecklist([[subSlug, sub, 'done']]);
+  assert.equal(gate(), `BLOCK: ${subSlug}: done without trailer`, 'a done row without its trailer blocks');
+  // case 3: landed (trailer on the feature branch) but the row is not done → blocks as an inconsistency
+  sh(featureWt, 'merge', '--squash', sub);
+  sh(featureWt, 'commit', '-m', `feat: add cart (${sub})\n\nSub-change of ${feature}, squashed from ${sub}.\n\nSpeccode-Sub: ${sub}`);
+  writeChecklist([[subSlug, sub, 'in_progress']]);
+  assert.equal(gate(), `BLOCK: ${subSlug}: trailer without done`, 'a landed sub-change whose row is not done blocks');
+  // case 4: a cancelled row whose sub-change never landed passes; an in-progress sibling blocks even when another row is done
+  writeChecklist([[subSlug, sub, 'done'], [siblingSlug, sibling, 'cancelled']]);
+  assert.equal(gate(), 'PASS', 'done with trailer + cancelled passes');
+  writeChecklist([[subSlug, sub, 'done'], [siblingSlug, sibling, 'planned']]);
+  assert.equal(gate(), `BLOCK: ${siblingSlug}: planned`, 'every row is checked, not only the first');
+  // a landed sibling whose title starts with the first one must not satisfy the first one's done row
+  sh(featureWt, 'commit', '--allow-empty', '-m', `feat: cart2 (${sibling})\n\nSub-change of ${feature}, squashed from ${sibling}.\n\nSpeccode-Sub: ${sibling}`);
+  writeChecklist([[subSlug, sub, 'in_progress'], [siblingSlug, sibling, 'done']]);
+  assert.equal(gate(), `BLOCK: ${subSlug}: trailer without done`, 'the sibling trailer does not satisfy the first row');
+  writeChecklist([[subSlug, sub, 'done'], [siblingSlug, sibling, 'done']]);
+  assert.equal(gate(), 'PASS', 'each done row is satisfied by its own trailer');
+  assert.equal(landedOnFeature('worktree/a1b2c3d4-car'), false, 'a query for a prefix of a landed title finds nothing');
+  // a cancelled row whose sub-change DID land is an inconsistency too: the code is on the feature branch,
+  // so the row must say done (trailer ⟺ done, no cancelled exemption — the skill text has no exemption either)
+  writeChecklist([[subSlug, sub, 'done'], [siblingSlug, sibling, 'cancelled']]);
+  assert.equal(gate(), `BLOCK: ${siblingSlug}: trailer without done`, 'a cancelled row with a trailer blocks');
+  // a trailer INHERITED FROM TRUNK: another feature's landing commit is on trunk, then trunk is merged
+  // into this feature. An unscoped `git log` reaches it; the scoped reverse check must ignore it
+  writeFileSync(join(repo, 'from-trunk.txt'), 'x\n');
+  sh(repo, 'add', 'from-trunk.txt');
+  sh(repo, 'commit', '-m', 'feat: checkout of another flow (worktree/deadbeef-zeta)\n\nSpeccode-Sub: worktree/deadbeef-zeta', '--', 'from-trunk.txt');
+  sh(featureWt, 'merge', '--no-edit', '-m', `merge ${trunk} into the feature`, trunk);
+  assert.ok(trailersOnFeature().includes('worktree/deadbeef-zeta'), 'an unscoped git log reaches the trailer that trunk inherited from another feature');
+  writeChecklist([[subSlug, sub, 'done'], [siblingSlug, sibling, 'done']]);
+  assert.equal(gate(), 'PASS', 'the scoped reverse check ignores trailers that belong to other features');
+  writeChecklist([[subSlug, sub, 'done']]);
+  assert.equal(gate(), 'BLOCK: worktree/a1b2c3d4-cart2: trailer without a row', 'a trailer of this feature with no checklist row at all blocks');
+  writeChecklist([]);
+  assert.equal(gate(), 'BLOCK: worktree/a1b2c3d4-cart2: trailer without a row; worktree/a1b2c3d4-cart: trailer without a row', 'an empty table does not hide landed sub-changes');
+  // the archive move the skill prescribes, with the -feature suffix, commits cleanly (path-limited)
+  mkdirSync(join(featureWt, 'speccode', 'archive'), { recursive: true });
+  sh(featureWt, 'mv', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`);
+  sh(featureWt, 'commit', '-m', `docs(speccode): archive feature ${slug}`, '--', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`);
+  assert.ok(existsSync(join(featureWt, 'speccode', 'archive', `2026-11-30-${slug}-feature`, 'feature.md')), 'the checklist is archived under the -feature directory');
+  assert.ok(!existsSync(join(featureWt, 'speccode', 'features', slug)), 'the live checklist directory is gone');
+  sh(repo, 'worktree', 'remove', '--force', subWt); sh(repo, 'worktree', 'remove', '--force', featureWt);
+  sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', sub);
+  rmSync(repo, { recursive: true, force: true });
+});
