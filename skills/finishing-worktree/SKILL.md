@@ -58,7 +58,7 @@ description: "Finish a sub-change: squash it onto its feature branch with a Spec
 
 ## 全量测试门禁
 
-按标记文件探测测试命令(既有探测表);均无 → 询问用户或明确跳过。在**子变更 worktree** 内全量运行;子变更 worktree 有未提交改动 → 报告并停止。失败 → 展示摘要并停止,不进入落地。
+按标记文件探测测试命令(探测表见 `/speccode:testing`)——表在该命令「测试约定」节的「测试命令」条下,只读引用、MUST NOT 为此执行 testing;均无 → 询问用户或明确跳过。在**子变更 worktree** 内全量运行;子变更 worktree 有未提交改动 → 报告并停止。失败 → 展示摘要并停止,不进入落地。
 
 ## 本地 squash 路径(目标为 feature 分支)
 

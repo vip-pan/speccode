@@ -1944,3 +1944,425 @@ test('the finishing-feature gate: every row done or cancelled, every done row wi
   sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', sub);
   rmSync(repo, { recursive: true, force: true });
 });
+
+// ---- testing: the test-branch loop (prose guards + a rehearsal in a real repo) ----
+
+function testingSkill() {
+  return readFileSync(join(__dirname, '..', 'skills', 'testing', 'SKILL.md'), 'utf8');
+}
+
+// the git and engine behaviour the testing command prescribes, modelled on a real repo:
+// main checkout on trunk + a numbered feature worktree (checklist + parent state) + two
+// sub-change worktrees with one commit each; everything lives under the default worktree_dir
+function testingRepo() {
+  const repo = realpathSync(makeRepo());
+  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
+  const wtDir = join(repo, '.speccode', 'worktrees');
+  const feature = 'feature/a1b2c3d4-checkout-flow';
+  const slug = 'a1b2c3d4-checkout-flow';
+  const cart = 'worktree/a1b2c3d4-cart';
+  const pay = 'worktree/a1b2c3d4-pay';
+  sh(repo, 'worktree', 'add', join(wtDir, feature), '-b', feature, trunk);
+  const featureWt = join(wtDir, feature);
+  mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
+  writeFileSync(join(featureWt, 'speccode', 'features', slug, 'feature.md'), [
+    `# feature/${slug} — 清单文档`, '', '## 概要', '', '## 约定', '',
+    '- **测试来源**:(待填写——首次 `/speccode:testing` 时询问)',
+    '- **测试命令**:(待填写——首次 `/speccode:testing` 时确认)', '',
+    '## 子变更状态表', '', '| 子变更 | 分支 | 依赖 | 状态 | 说明 |', '|---|---|---|---|---|',
+    `| a1b2c3d4-cart | ${cart} | — | in_progress | 购物车 |`,
+    `| a1b2c3d4-pay | ${pay} | cart | in_progress | 支付 |`, '',
+  ].join('\n'));
+  sh(featureWt, 'add', 'speccode/features');
+  sh(featureWt, 'commit', '-m', `docs(speccode): feature ${slug} - checklist`);
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
+    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
+    created_at: '2026-12-01T03:00:00.000Z', initial_branch: trunk,
+  })).code, 0);
+  const subs = {};
+  for (const [branch, file, content] of [[cart, 'a.txt', 'l1\nl2\nl3\n'], [pay, 'b.txt', 'b\n']]) {
+    sh(repo, 'worktree', 'add', join(wtDir, branch), '-b', branch, feature);
+    const w = join(wtDir, branch);
+    writeFileSync(join(w, file), content);
+    sh(w, 'add', file);
+    sh(w, 'commit', '-m', `add ${file}`);
+    assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', branch, '--json-stdin', JSON.stringify({
+      branch, type: 'worktree', worktree: w, merge_target: feature, status: 'in_progress',
+      created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
+    })).code, 0);
+    subs[branch] = w;
+  }
+  return { repo, trunk, wtDir, feature, slug, cart, pay, cartWt: subs[cart], payWt: subs[pay], featureWt };
+}
+
+test('testing real-merges in-flight sub-changes into a disposable test branch based on trunk and never squashes', () => {
+  const md = testingSkill();
+  for (const kept of [
+    '`git -C <测试 worktree> merge --no-ff --no-edit <分支>`',
+    'MUST NOT 对测试分支 `merge --squash`',
+    '`git -C <测试 worktree> merge --abort`',
+    '先经 `/speccode:finishing-worktree` 落地其中一个子变更',
+    "git -C <主仓根> log <feature 分支> --grep='^Speccode-Sub: <分支>$' --format=%h",
+    '`<测试分支>` = `test/<default-branch>`',
+    '`worktree_dir` 相对时是 `<主仓根>/<worktree_dir>/test/`,绝对时是 `<worktree_dir>/test/`',
+    'git -C <主仓根> worktree add <测试 worktree> -b <测试分支> <trunk tip>',
+    'git -C <主仓根> worktree add <测试 worktree> <测试分支>',
+    'git -C <测试 worktree> reset --hard <trunk tip>',
+    'git -C <测试 worktree> clean -fd',
+    '不带编号、不登记 state',
+    '状态 ∉ {`done`, `cancelled`}',
+    'MUST NOT 用 `--fixed-strings`',
+    // spec-level sentences pinned whole (Task 1 review): conflict policy, rebuild prompt, cleanup steps
+    'MUST NOT 在测试分支上解决冲突并提交',
+    '报告冲突的子变更与文件并停止',
+    '`git -C <测试 worktree> status --porcelain` 非空 → 提示这些改动将被丢弃',
+    '`git -C <主仓根> branch -D <测试分支>`',
+    '询问是否删远端分支(用户同意才 `git -C <主仓根> push origin --delete <测试分支>`)',
+    // the test worktree: reuse, first creation on trunk's tip (fetch + fallback), never a second one
+    '里有路径等于 `<测试 worktree>` 的条目 → 复用;否则:目录已残留在工作区 → 报错并提示手工处理(MUST NOT 自动删除);`<测试分支>` 已存在 → `git -C <主仓根> worktree add <测试 worktree> <测试分支>`;不存在 → 先 `git -C <主仓根> fetch origin <default-branch>`(无远端或失败 → 说明并改用本地 `<default-branch>`),`<trunk tip>` = `origin/<default-branch>`(或本地 `<default-branch>`),再 `git -C <主仓根> worktree add <测试 worktree> -b <测试分支> <trunk tip>`。',
+    // the conflict report lists the files, then aborts; the suggestion ends with re-running
+    '先记下冲突文件(`git -C <测试 worktree> diff --name-only --diff-filter=U`),再 `git -C <测试 worktree> merge --abort`',
+    '再重跑本命令',
+    // uncommitted changes in a sub-change worktree are announced, not blocking; --clean ends with prune
+    '提示「其未提交改动未包含在测试里」,不阻断',
+    '`git -C <主仓根> worktree prune`。',   // the cleanup sentence's tail (the prune-before-reuse clause names the same command)
+    // Task 3 review: the feature branch is merged first; a refused merge is not a conflict; rebuild after the
+    // test worktree exists; prune + realpath before reuse; a sub-change without merge_target
+    '测试分支 = trunk + `<feature 分支>`(全部已落地子变更)+ 所选在飞子变更',
+    '先合入 feature 分支:`git -C <测试 worktree> merge --no-ff --no-edit <feature 分支>`(「Already up to date」即已包含,继续)。',
+    '(重跑会先合入 feature 分支,刚落地的内容随之进入测试分支;',
+    '退出非零但 `git -C <测试 worktree> diff --name-only --diff-filter=U` 为空(不是冲突——通常是测试 worktree 里的未提交改动挡住了合并)→ 报告并建议改选第 3 项(重建会丢弃它们),MUST NOT `merge --abort`;',
+    '本节 MUST 在「测试 worktree」与「合入对象」两节之后执行(菜单第 3 项的「先重建」指先于「合入」,不是先于测试 worktree 的创建/复用)',
+    'MUST NOT 对不存在的目录执行 `git -C <测试 worktree>`',
+    '先 `git -C <主仓根> worktree prune`(目录被手工删掉的条目会残留为 prunable,不该复用)',
+    '(该条目没有 `merge_target` = 直接以 trunk 为目标的子变更 → 报错「该子变更没有 feature,不适用本命令」并退出)',
+    '询问是否只测 `<feature 分支>` 现状(发 PR 前的集成测试)',
+    // Task 3 re-review: the feature-branch merge step has its own conflict handling (rebuild, not "land a sub-change")
+    '报告「`<feature 分支>` 合入测试分支冲突」与文件并停止,建议改选第 3 项',
+    '这一步 MUST NOT 给出落地子变更的建议(它解决不了,在飞为空时也无从落地)',
+    '重建后仍冲突 → 先把 `<default-branch>` 合进 `<feature 分支>` 或 rebase 再重跑',
+  ]) assert.ok(md.includes(kept), `testing must say: ${kept}`);
+  // both conflict sites abort: the feature-branch merge step and the sub-change step (a presence-only pin would
+  // let one of them regress)
+  assert.equal(countIn(md, '`git -C <测试 worktree> merge --abort`'), 2, 'both conflict sites abort with merge --abort');
+  // …and each records its conflict files first (a presence-only pin is satisfied by the other site)
+  assert.equal(countIn(md, '先记下冲突文件(`git -C <测试 worktree> diff --name-only --diff-filter=U`),再 `git -C <测试 worktree> merge --abort`'), 2, 'both conflict sites record their files before the abort');
+  // no squash command against the test branch, whatever the flag order
+  const againstTest = (md.match(/`git -C <测试 worktree>[^`\n]*`/g) || []).join('\n');
+  assert.ok(!againstTest.includes('--squash'), 'no `git -C <测试 worktree> … --squash` command');
+  // the only --squash in the skill is the prohibition itself (a subshell form would evade the scan above)
+  assert.equal(countIn(md, '--squash'), 1, 'the only --squash mention is the prohibition');
+  // per-site, like the finishing-worktree guard: every --grep is one inline code span and the anchored form
+  const grepSites = [...md.matchAll(/`([^`\n]*--grep[^`\n]*)`/g)].map((m) => m[1]);
+  assert.equal(grepSites.length, countIn(md, '--grep'), 'every --grep sits inside one inline code span');
+  for (const site of grepSites) {
+    assert.ok(!site.includes('--fixed-strings'), `no detection site uses --fixed-strings, got: ${site}`);
+    for (const arg of site.match(/--grep='[^']*'/g) || []) {
+      assert.ok(/^--grep='\^Speccode-Sub: [^`'$]+\$'$/.test(arg), `every detection site is the anchored form, got: ${arg}`);
+    }
+  }
+  // final review: polarity, the confirm/decline mapping of the empty-set question, and the cross-reference
+  // of the feature-step rule (each survived every earlier pin)
+  for (const kept of [
+    '用户确认 → 「合入」只合入 `<feature 分支>`,再按「测试约定」执行;否则退出。',
+    '清单「子变更状态表」里同时满足的行',
+    "--grep='^Speccode-Sub: <分支>$' --format=%h` 为空——",
+    '没有未合并文件 → 同下(改选第 3 项);',
+    '`orphans` 非空 → 告知用户,不阻断', '`conflicts` 非空 → 报告并退出',
+    '当前检出的分支在返回的 `features` 里的条目 `kind:"integration"` → `<feature 分支>` = 当前分支',
+    '列出候选(`kind:"integration"` 的条目)让用户选',
+  ]) assert.ok(md.includes(kept), `testing must say: ${kept}`);
+  // order of individually pinned steps (includes-pins are order-blind): the discard prompt precedes the
+  // reset it warns about; cleanup runs remove → branch -D → ask remote → prune
+  const section = (heading) => md.slice(md.indexOf(heading)).split('\n## ')[0];
+  const rebuild = section('## 重建');
+  const prompt = rebuild.indexOf('`git -C <测试 worktree> status --porcelain` 非空 → 提示这些改动将被丢弃');
+  assert.ok(prompt !== -1 && prompt < rebuild.indexOf('`git -C <测试 worktree> reset --hard <trunk tip>`'), 'the discard prompt precedes reset --hard');
+  const clean = section('## 清理');
+  const order = ['worktree remove --force <测试 worktree>', 'branch -D <测试分支>', '询问是否删远端分支', 'worktree prune'].map((x) => clean.indexOf(x));
+  assert.ok(order.every((i) => i !== -1) && order.every((v, k) => k === 0 || v > order[k - 1]), 'cleanup runs remove → branch -D → ask remote → prune in that order');
+  // the write-back checks for dirt before it edits the checklist
+  const writeBack = section('## 状态回写');
+  const dirt = writeBack.indexOf('status --porcelain -- speccode/features/<父 slug>` 非空');
+  assert.ok(dirt !== -1 && dirt < writeBack.indexOf('行翻成 `testing`'), 'the dirty check precedes the checklist edit');
+  // every worktree add/remove is anchored at the main repo root (three adds: the feature-rebuild
+  // hint in 前置 5 and the two test-worktree forms)
+  assert.equal(countIn(md, 'git -C <主仓根> worktree add'), 3, 'the rebuild hint and both test-worktree additions are anchored');
+  assert.equal(countIn(md, 'git -C <主仓根> worktree remove'), 1, 'the worktree removal is anchored');
+  assert.ok(!md.includes('`git worktree add') && !md.includes('`git worktree remove'), 'no un-anchored worktree add/remove');
+});
+
+test('testing asks the test sources once, records them in the checklist, flips rows to testing, and never polls CI', () => {
+  const md = testingSkill();
+  for (const kept of [
+    '「待填写」', '--ask', '本地运行 / 推送后 CI / 人工测试',
+    // the detection table, row by row (marker → command, in order)
+    // the detection table, row by row IN ORDER (first match wins: `npm test` must precede the node --test row)
+    '| `package.json` 且 `scripts.test` 存在 | `npm test` |\n| `package.json` 且存在 `tests/*.test.mjs` | `node --test ./tests/*.test.mjs` |\n| `Cargo.toml` | `cargo test` |\n| `go.mod` | `go test ./...` |\n| `pyproject.toml` / `pytest.ini` / `setup.cfg` | `pytest` |\n| `pom.xml` | `mvn test` |\n| `build.gradle` / `build.gradle.kts` | `./gradlew test` |',
+    'docs(speccode): checklist <父 slug> - test conventions',
+    'docs(speccode): checklist <父 slug> - testing <子 slug 列表>',
+    '翻成 `testing`',
+    '-- speccode/features/<父 slug>/feature.md',
+    '(本轮重建过 → 加 `--force-with-lease`)', '不轮询', 'MUST NOT 推送测试分支',
+    'speccode run-hook --cwd . --event onTestMerged', 'speccode run-hook --cwd . --event onTested',
+    '"source":"local","result":"pass"',
+    'MUST NOT 写进清单', 'MUST NOT 被其他命令自动衔接执行',
+    '绝不在子变更 worktree 内改清单',
+    // both sentences that keep test results out of the checklist, pinned whole (a twin sentence must
+    // not satisfy the pin for a flipped one)
+    '结果只报告,MUST NOT 写进清单。', '测试结果 MUST NOT 写进清单;',
+    // spec-level sentences pinned whole (Task 1 review)
+    '展示失败摘要(输出的最后若干行),`result:"fail"`,停止',
+    '请用户在 `<测试 worktree>` 里测试并回报结果',
+    '打印查看方式(`gh run list --branch <测试分支>` / GitLab 流水线页),请用户回报结果',
+    '"worktree_branches":["<分支1>","<分支2>"],"test_branch":"<测试分支>"',
+    '"test_branch":"<测试分支>","source":"local","result":"pass"',
+    '引导对每个子变更执行 `/speccode:finishing-worktree`',
+    '回写失败 MUST NOT 回滚合并',
+    // the remaining load-bearing clauses: sources, ordering, write-back discipline, defaults
+    ';都不选 → 「只合并不测试」(第 2 项下直接结束)',
+    'git -C <主仓根> fetch origin <default-branch>`(同上降级)取 `<trunk tip>`',
+    '`source` ∈ `local` / `ci` / `manual`',
+    'git -C <主仓根> push -u origin <测试分支>',
+    '对每个所选子变更,按清单行顺序:',
+    '分支列不是 `—` 且分支存在(`git -C <主仓根> rev-parse --verify --quiet <分支>` 成功)',
+    '`git -C <测试 worktree> clean -fd`(默认否)',
+    '(已是 `testing` 的不动;',
+    '全部合入后触发 onTestMerged 钩子(失败仅警告,不阻断)',
+    '向用户呈现,默认第 1 项:',
+    '在 `<写回位置>` 里把每个被合入子变更的行翻成 `testing`',
+    '回写前 `git -C <写回位置> status --porcelain -- speccode/features/<父 slug>` 非空 → 报告并请用户先处理',
+    '该提交 MUST NOT 写进清单的变更记录',
+    '有条目但不是父实体(在子变更 worktree 里)→ `<feature 分支>` = 该条目的 `merge_target`',
+    '按清单行顺序列出,默认全部;用户可指定子集。',
+    'MUST NOT 把它当事实来源',
+    // the three menu items, whole
+    '1. **合入并测试**:按「合入对象」合入所选子变更,再按「测试约定」执行测试来源。',
+    '2. **只重跑测试**:不合并;测试 worktree 不存在 → 报错并提示改选第 1 或第 3 项。',
+    '3. **重建后合入并测试**:先按「重建」把测试分支重置到 trunk 最新,再同第 1 项。',
+    // the conventions: asked once (first run or --ask), multi-select, confirmed command, first match wins, ask when nothing matches
+    '清单「约定」段的「测试来源」与「测试命令」,任一条的值含「待填写」,或带 `--ask` → 询问,否则直接使用:',
+    '- **测试来源**:多选,至少一项——本地运行 / 推送后 CI / 人工测试;都不选 → 「只合并不测试」(第 2 项下直接结束)。',
+    '- **测试命令**:在 `<测试 worktree>` 根按标记文件探测(先命中先用),请用户确认或改写;均无匹配 → 询问用户:',
+    '询问后把两条写回 `<写回位置>` 的清单(同一回写纪律;提交 `docs(speccode): checklist <父 slug> - test conventions`)',
+    // write-back: anchored, path-limited
+    'git -C <写回位置> commit -m "docs(speccode): checklist <父 slug> - testing <子 slug 列表>" -- speccode/features/<父 slug>/feature.md',
+    // results: the pass report, per-source onTested, the enumerations
+    '全部通过 → 报告「测试通过」并列出被合入的子变更,引导对每个子变更执行 `/speccode:finishing-worktree`。',
+    '按记录的来源逐项执行;每项出结果时触发 onTested 钩子(失败仅警告,不阻断),`source` ∈ `local` / `ci` / `manual`,`result` ∈ `pass` / `fail`:',
+    // Task 3 review: absent convention lines, none-selected sources, no-op write-back, CI retry, fixed order, option 2
+    '(两条缺失不报错,留给「测试约定」处理)',
+    '「测试来源」与「测试命令」两条在「约定」段里缺失(模板加占位之前建立的清单,如旧式 feature)→ 视同占位,走下面的询问,写回时在「约定」段末尾补上这两条。',
+    '来源一个都不选时不询问测试命令、不写回清单(占位保留,下次仍询问)。',
+    '本轮没有行被翻转(被合入的行都已是 `testing`)→ 跳过本节余下步骤。',
+    '有行被翻转才提交(无变化的路径限定提交会以 nothing to commit 退出非零,那不是回写失败)',
+    '普通推送被拒(non-fast-forward——远端还是此前某轮重建前的历史)→ 加 `--force-with-lease` 重推一次',
+    '执行顺序固定为下面三条的顺序(本地运行 → 推送后 CI → 人工测试)',
+    '第 2 项没有本轮合入:「被合入的子变更」取测试分支上已包含的子变更分支——清单「子变更状态表」分支列里的分支中,`git -C <测试 worktree> branch --merged <测试分支>` 列出的那些(该列表还含 `<测试分支>` 自身与 `<default-branch>`、`<feature 分支>` 等恰好是祖先的无关分支,一律不算),并说明它们在本轮未重新合入;有新提交的子变更分支不在列表里,那些提交不在被测内容里。',
+    // final review minors: the remaining prose clauses
+    '比较路径前对 `<测试 worktree>` 取 realpath', '写回失败 → 报告并继续(本次按用户的回答执行)', '推送失败 → 报告,`result:"fail"`,停止',
+    '(只读,从 feature 分支上读)', '`<父 slug>` = `<feature 分支>` 的 slug 段', '`--ask`:与任一项组合,进入「测试约定」时重新询问。',
+    '任一项失败或用户中止 → 报告「测试未通过」并停止(清单行保持 `testing`;', '(检查先于改文件)', '复用的测试分支里还留着先合入的那个子变更的原始提交,不重建会在合入 feature 分支这一步再次冲突', '落地后改选第 3 项(重建)再重跑本命令',
+    '只合入了 `<feature 分支>` 的路径(在飞为空)没有子变更可列:通过 → 引导 `/speccode:finishing-feature`;未通过 → 引导经 `/speccode:creating-worktree` 开修复子变更(feature 分支不做实现)。',
+    '两条与清单里已有的完全相同 → 不提交,直接继续',
+  ]) assert.ok(md.includes(kept), `testing must say: ${kept}`);
+  // both hook lines are real JSON with exactly the fields the spec requires (command + the event context)
+  const hookLines = md.split('\n').filter((l) => /speccode run-hook --cwd \. --event on(TestMerged|Tested)/.test(l));
+  assert.equal(hookLines.length, 2, 'exactly two hook invocations');
+  const payloads = hookLines.map((l) => JSON.parse(l.match(/^echo '(.*)' \| speccode run-hook/)[1]));
+  assert.deepEqual(payloads.map((p) => Object.keys(p)), [
+    ['command', 'feature_branch', 'worktree_branches', 'test_branch'],
+    ['command', 'feature_branch', 'test_branch', 'source', 'result'],
+  ], 'onTestMerged carries command/feature_branch/worktree_branches/test_branch; onTested carries command/feature_branch/test_branch/source/result');
+  assert.deepEqual(payloads.map((p) => p.command), ['testing', 'testing']);
+  assert.ok(!/追加到清单/.test(md), 'test results are never appended to the checklist');
+  // the menu is exactly three items, each named once; cleanup is a flag, not a menu item
+  for (const item of ['**合入并测试**', '**只重跑测试**', '**重建后合入并测试**']) {
+    assert.equal(countIn(md, item), 1, `menu item named exactly once: ${item}`);
+  }
+  // the menu section lists exactly three numbered items, bold or not (cleanup must not sneak in as a fourth)
+  const at = md.indexOf('## 菜单');
+  assert.ok(at !== -1, 'the menu section exists');
+  const menu = md.slice(at).split('\n## ')[0];
+  assert.equal(menu.split('\n').filter((l) => /^\d+\. /.test(l)).length, 3, 'the menu has exactly three items');
+  assert.ok(md.includes('`--clean`:跳过菜单与前置第 2、4、5 步,只执行「清理」后结束'), 'cleanup is reached through --clean only and skips the checklist pre-steps');
+  assert.ok(!/每 30s|query-pr/.test(md), 'testing never polls');
+});
+
+test('testing keeps the shell out of the test worktree, anchors every path, and reads the checklist from the feature branch', () => {
+  const md = testingSkill();
+  const body = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');   // frontmatter + anchor dropped
+  for (const kept of [
+    '(cd <测试 worktree> && <测试命令>)',
+    'MUST NOT 把 shell 的 cwd 切进测试 worktree',
+    '其他 speccode 命令 MUST NOT 在测试 worktree 里运行',
+    'git -C <主仓根> show <feature 分支>:speccode/features/<父 slug>/feature.md',
+    '分支名等于 `<feature 分支>` 的那一行 → `<写回位置>` = 该 worktree 的路径',
+    'speccode reconcile --cwd . --advance-pr', 'speccode resolve-worktree-dir --cwd .',
+    'speccode default-branch --cwd .', 'speccode read-config --cwd .',
+    'MUST NOT 自动删除',
+    // the repo-root definition is the engine's (git-common-dir), so it is right from a linked worktree too
+    '`$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`',
+  ]) assert.ok(body.includes(kept), `testing must say: ${kept}`);
+  // the test branch name is never fed to parse-branch (not a numbered name; parse-branch rejects it)
+  assert.ok(!/parse-branch/.test(md), 'testing never depends on parse-branch for the test branch');
+  // every cd in the skill sits inside a subshell — a bare cd would leave the shell in another checkout
+  for (const m of body.matchAll(/`(\(?cd [^`\n]*)`/g)) assert.ok(m[1].startsWith('(cd '), `bare cd: ${m[1]}`);
+  // testing writes no state and no memory
+  assert.ok(!/write-state|write-memory|delete-state|purge-memory|rename-memory/.test(body), 'testing writes no state and no memory');
+});
+
+test('the checklist template pre-seeds the test conventions and the finishing route offers testing as an optional step', async () => {
+  const skillsDir = join(__dirname, '..', 'skills');
+  const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
+  for (const kept of ['- **测试来源**:(待填写', '- **测试命令**:(待填写']) assert.ok(tpl.includes(kept), `template must pre-seed: ${kept}`);
+  assert.equal(tpl.split('\n').filter((l) => l.startsWith('## ')).length, 5, 'the template keeps its five sections (the test conventions live inside 约定)');
+  for (const [name, pin] of [
+    ['executing-plans', '`/speccode:archiving` →(`/speccode:testing`,可选——需用户在场,auto 模式 MUST NOT 自动衔接执行 `/speccode:testing`)→ `/speccode:finishing-worktree`'],
+    ['subagent-driven-development', '`/speccode:archiving` →(`/speccode:testing`,可选——需用户在场,auto 模式 MUST NOT 自动衔接执行 `/speccode:testing`)→ `/speccode:finishing-worktree`'],
+    ['subagent-driven-development', '再(可选:/speccode:testing,需用户在场,MUST NOT 自动衔接执行 `/speccode:testing`)→ /speccode:finishing-worktree'],
+  ]) {
+    const md = readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8');
+    assert.ok(md.includes(pin), `${name} must route through the optional testing step: ${pin}`);
+    assert.ok(md.includes('MUST NOT 自动衔接执行 `/speccode:testing`'), `${name}: testing is never auto-chained`);
+  }
+  const fw = readFileSync(join(skillsDir, 'finishing-worktree', 'SKILL.md'), 'utf8');
+  assert.ok(fw.includes('(探测表见 `/speccode:testing`)——表在该命令「测试约定」节的「测试命令」条下,只读引用、MUST NOT 为此执行 testing') && !fw.includes('既有探测表'), 'finishing-worktree points at the testing detection table (read-only reference)');
+  const init = readFileSync(join(skillsDir, 'init', 'SKILL.md'), 'utf8');
+  const { HOOK_EVENTS } = await import('../lib/hooks.mjs');
+  const initList = init.match(/事件名固定 (\d+) 个:([^。]+)。/);
+  assert.ok(initList, 'init enumerates the hook events');
+  assert.equal(Number(initList[1]), HOOK_EVENTS.length, 'init states the engine event count');
+  assert.deepEqual(initList[2].split(' / '), HOOK_EVENTS, 'init lists exactly the engine events, in engine order');
+  // AGENTS.md: the count AND the cross-file invariants of the test-branch loop (reconcile exception, naming, the loop itself)
+  const agents = readFileSync(join(__dirname, '..', 'AGENTS.md'), 'utf8');
+  assert.ok(agents.includes('23 个 slash 命令') && !agents.includes('22 个 slash 命令'), 'AGENTS.md counts 23 commands');
+  for (const kept of ['**测试分支循环(`testing`,可选)**', '`<worktree_dir>/test/` 下的测试 worktree 除外', 'creating-worktree / finishing-worktree / finishing-feature / testing / status 等', 'MUST NOT squash,反复 squash 会 add/add 冲突', '清单行合入即翻 `testing`、落地才翻 `done`']) {
+    assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
+  }
+  const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
+  assert.ok(changelog.includes('/speccode:testing') && changelog.includes('onTestMerged'), 'CHANGELOG announces testing and its events under [Unreleased]');
+});
+
+test('the test-branch loop in a real repo: real merges keep history, a re-merge after a fix is clean, a conflict aborts cleanly, rebuild and clean', () => {
+  const r = testingRepo();
+  const { repo, trunk, wtDir, feature, cart, pay, cartWt, featureWt } = r;
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const testBranch = `test/${trunk}`;
+  const testWt = join(wtDir, 'test');
+  // the test worktree is created with the anchored form, on top of trunk, never registered in state
+  sh(repo, 'worktree', 'add', testWt, '-b', testBranch, trunk);
+  assert.equal(sh(testWt, 'rev-parse', '--abbrev-ref', 'HEAD'), testBranch);
+  // the feature branch is real-merged FIRST (so sub-changes landed after a sub-change's cut point are
+  // in the tested tree), then the sub-changes: original commits kept, one merge commit each
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', feature).status, 0);
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', cart).status, 0);
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', pay).status, 0);
+  assert.equal(sh(testWt, 'rev-list', '--count', `${trunk}..${testBranch}`), '6');   // checklist + add a.txt + add b.txt + 3 merges
+  assert.equal(sh(testWt, 'rev-list', '--merges', '--count', `${trunk}..${testBranch}`), '3');
+  assert.deepEqual(sh(testWt, 'log', '--no-merges', '--format=%s', `${trunk}..${testBranch}`).split('\n').sort(),   // git log, not rev-list: rev-list prints a `commit <sha>` header per entry
+    ['add a.txt', 'add b.txt', `docs(speccode): feature ${r.slug} - checklist`].sort(), 'the three original commits ride along');
+  // re-merging an unmoved feature branch is a no-op
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', feature).status, 0);
+  assert.equal(sh(testWt, 'rev-list', '--count', `${trunk}..${testBranch}`), '6');
+  // a fix in the sub-change worktree that touches its own added line re-merges cleanly
+  writeFileSync(join(cartWt, 'a.txt'), 'l1\nL2-fixed\nl3\n');
+  sh(cartWt, 'commit', '-am', 'cart: fix own line');
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', cart).status, 0);
+  assert.equal(sh(testWt, 'rev-list', '--count', `${trunk}..${testBranch}`), '8');   // + the fix and its merge commit
+  assert.equal(readFileSync(join(testWt, 'a.txt'), 'utf8'), 'l1\nL2-fixed\nl3\n');
+  // control: the same second round done with squash conflicts on the file the sub-change itself added
+  const squashWt = join(wtDir, 'squash-control');
+  sh(repo, 'worktree', 'add', squashWt, '-b', 'test/control', trunk);
+  run(squashWt, 'merge', '--squash', `${cart}~1`);
+  sh(squashWt, 'commit', '-m', 'squash round 1');
+  assert.notEqual(run(squashWt, 'merge', '--squash', cart).status, 0, 'a second squash merge of the same sub-change conflicts');
+  assert.match(sh(squashWt, 'diff', '--name-only', '--diff-filter=U'), /a\.txt/);
+  run(squashWt, 'reset', '--hard');
+  assert.equal(sh(squashWt, 'status', '--porcelain'), '', 'reset --hard cleans up a conflicted squash (merge --abort needs MERGE_HEAD)');
+  sh(repo, 'worktree', 'remove', '--force', squashWt);
+  sh(repo, 'branch', '-D', 'test/control');
+  // a conflicting sibling sub-change: the merge is aborted and the test branch is untouched
+  const gift = 'worktree/a1b2c3d4-gift';
+  sh(repo, 'worktree', 'add', join(wtDir, gift), '-b', gift, feature);
+  const giftWt = join(wtDir, gift);
+  writeFileSync(join(giftWt, 'a.txt'), 'totally different\n');
+  sh(giftWt, 'add', 'a.txt');
+  sh(giftWt, 'commit', '-m', 'gift: conflicting a');
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', gift, '--json-stdin', JSON.stringify({
+    branch: gift, type: 'worktree', worktree: giftWt, merge_target: feature, status: 'in_progress',
+    created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
+  })).code, 0);
+  const tipBefore = sh(testWt, 'rev-parse', 'HEAD');
+  assert.notEqual(run(testWt, 'merge', '--no-ff', '--no-edit', gift).status, 0);
+  assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), 'a.txt');
+  assert.equal(run(testWt, 'merge', '--abort').status, 0);
+  assert.equal(sh(testWt, 'status', '--porcelain'), '');
+  assert.equal(sh(testWt, 'rev-parse', 'HEAD'), tipBefore);
+  // a merge refused for a NON-conflict reason (a dirty tracked file the merge would touch): no unmerged
+  // paths and no MERGE_HEAD — the command must not treat this as a conflict (no merge --abort)
+  writeFileSync(join(testWt, 'a.txt'), 'dirty in the test worktree\n');
+  const refused = run(testWt, 'merge', '--no-ff', '--no-edit', gift);
+  assert.notEqual(refused.status, 0, 'git refuses a merge that would overwrite a dirty tracked file');
+  assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), '', 'nothing is unmerged: not a conflict');
+  assert.notEqual(run(testWt, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD').status, 0, 'no merge is in progress');
+  assert.equal(run(testWt, 'reset', '--hard').status, 0);
+  assert.equal(sh(testWt, 'status', '--porcelain'), '');
+  // once cart is landed on the feature branch by squash, the feature branch merges cleanly into the test branch
+  sh(featureWt, 'merge', '--squash', cart);
+  sh(featureWt, 'commit', '-m', `feat: add cart (${cart})\n\nSub-change of ${feature}, squashed from ${cart}.\n\nSpeccode-Sub: ${cart}`);
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', feature).status, 0);
+  assert.equal(sh(testWt, 'rev-list', '--count', `${trunk}..${testBranch}`), '10');   // + the squash landing and its merge commit
+  // S2: a sibling that conflicts with an IN-FLIGHT sub-change (pay) lands on the feature branch; on the reused
+  // test branch (which still holds pay's original commit) the FEATURE-branch merge now conflicts — the advice
+  // for this step is a rebuild (option 3), never "land a sub-change"
+  const giftB = 'worktree/a1b2c3d4-gift-b';
+  sh(repo, 'worktree', 'add', join(wtDir, giftB), '-b', giftB, feature);
+  const giftBWt = join(wtDir, giftB);
+  writeFileSync(join(giftBWt, 'b.txt'), 'gift b\n');
+  sh(giftBWt, 'add', 'b.txt');
+  sh(giftBWt, 'commit', '-m', 'gift-b: conflicting b');
+  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', giftB, '--json-stdin', JSON.stringify({
+    branch: giftB, type: 'worktree', worktree: giftBWt, merge_target: feature, status: 'in_progress',
+    created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
+  })).code, 0);
+  // it lands cleanly (the feature branch has no pay yet)
+  sh(featureWt, 'merge', '--squash', giftB);
+  sh(featureWt, 'commit', '-m', `feat: gift b (${giftB})\n\nSub-change of ${feature}, squashed from ${giftB}.\n\nSpeccode-Sub: ${giftB}`);
+  const beforeStale = sh(testWt, 'rev-parse', 'HEAD');
+  const stale = run(testWt, 'merge', '--no-ff', '--no-edit', feature);
+  assert.notEqual(stale.status, 0, 'the feature-branch merge conflicts on the reused test branch (pay original vs the landed gift-b)');
+  assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), 'b.txt');
+  assert.equal(run(testWt, 'merge', '--abort').status, 0);
+  assert.equal(sh(testWt, 'rev-parse', 'HEAD'), beforeStale);
+  // rebuild: the test branch is reset to trunk and the feature branch + sub-changes merge cleanly again
+  const trunkTip = sh(repo, 'rev-parse', trunk);
+  assert.equal(run(testWt, 'reset', '--hard', trunk).status, 0);
+  assert.equal(sh(testWt, 'rev-parse', 'HEAD'), trunkTip);
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', feature).status, 0);   // the rebuilt branch takes the feature branch cleanly (S2 is over)
+  assert.equal(run(testWt, 'merge', '--no-ff', '--no-edit', cart).status, 0);
+  assert.equal(sh(testWt, 'rev-list', '--count', `${trunk}..${testBranch}`), '7');   // feature (checklist + 2 squash landings) + cart (add, fix) + 2 merge commits
+  // now the in-flight pay conflicts with the LANDED gift-b: the legitimate "in-flight vs landed" conflict — abort, land pay first
+  assert.notEqual(run(testWt, 'merge', '--no-ff', '--no-edit', pay).status, 0);
+  assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), 'b.txt');
+  assert.equal(run(testWt, 'merge', '--abort').status, 0);
+  // reconcile must not report the unregistered test worktree, while a stray sibling still is an orphan
+  let rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.deepEqual(rec.orphans, [], 'the test worktree is recognised by path, not reported as an orphan');
+  const stray = join(wtDir, 'stray');
+  sh(repo, 'worktree', 'add', stray, '-b', 'feature/stray', trunk);
+  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
+  assert.equal(rec.orphans.length, 1, `only the stray worktree is an orphan, got ${JSON.stringify(rec.orphans)}`);
+  assert.ok(rec.orphans[0].includes('stray'));
+  // clean: the worktree and the branch are gone
+  sh(repo, 'worktree', 'remove', '--force', stray);
+  sh(repo, 'branch', '-D', 'feature/stray');
+  sh(repo, 'worktree', 'remove', '--force', testWt);
+  sh(repo, 'branch', '-D', testBranch);
+  sh(repo, 'worktree', 'prune');
+  assert.equal(sh(repo, 'worktree', 'list', '--porcelain').includes(join('.speccode', 'worktrees', 'test')), false, 'the test worktree is gone');
+  assert.notEqual(run(repo, 'rev-parse', '--verify', '--quiet', testBranch).status, 0, 'the test branch is gone');
+  for (const w of [cartWt, r.payWt, giftWt, giftBWt, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
+  for (const b of [cart, pay, gift, giftB, feature]) sh(repo, 'branch', '-D', b);
+  rmSync(repo, { recursive: true, force: true });
+});

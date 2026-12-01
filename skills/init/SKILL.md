@@ -29,7 +29,7 @@ description: "Initialize or update the speccode environment: write the minimal .
    - 若 `installed=false` 且 `prToolGuess≠none`:告知用户"探测到应使用 <tool>,但未检测到该 CLI",询问是否降级为 `none`。
    - 向用户提问确认(给出选项)最终 `pr_tool`(gh / glab / none)。
 2. **询问 worktree_dir**:worktree 存放的基础目录,默认 `.speccode/worktrees`,请用户确认或自定义(相对项目根的路径)。
-3. **询问 hooks(可选)**:告知用户可在 SDD 各节点挂 shell 命令(如 IM 通知),事件名固定 14 个:onExplored / onFeatureCreated / onWorktreeCreated / onProposed / onBrainstormed / onPlanned / onTaskCompleted / onCodeReviewRequested / onCodeReviewCompleted / onWorktreeFinished / onFeatureFinished / onPrOpened / onSynced / onArchived。
+3. **询问 hooks(可选)**:告知用户可在 SDD 各节点挂 shell 命令(如 IM 通知),事件名固定 16 个:onExplored / onFeatureCreated / onWorktreeCreated / onProposed / onBrainstormed / onPlanned / onTaskCompleted / onCodeReviewRequested / onCodeReviewCompleted / onWorktreeFinished / onFeatureFinished / onPrOpened / onSynced / onArchived / onTestMerged / onTested。
    - 用户选择配置 → 逐项询问「事件名 + shell 命令」,组装为 `hooks` 对象。
    - 用户跳过 → **不写入 `hooks` 字段**(缺失即无 hook)。
 4. **组装 config v3** 并通过 `echo '<json>' | speccode write-config --cwd . --json-stdin` 写入:`version: 3`、`initialized_at`(ISO 8601 UTC)、`pr_tool`、`worktree_dir`;`hooks` 仅在用户配置时存在。

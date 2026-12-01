@@ -14,6 +14,8 @@
 - **写入方式**:本文件只经 feature worktree 修改,提交落在 feature 分支;不在子变更 worktree 里改手里的副本。
 - **已落地的子变更**不能改删,只能新增一个子变更去修正。
 - **子变更状态表**由 creating-feature 在创建时预填(`planned` 行,来自探索结论里列出的子变更),再由 creating-worktree 在创建子变更时翻成 `in_progress` 并填上分支名;其余状态的回写由后续命令负责。
+- **测试来源**:(待填写——首次 `/speccode:testing` 时询问:本地运行 / 推送后 CI / 人工测试)
+- **测试命令**:(待填写——首次 `/speccode:testing` 时按标记文件探测并确认)
 
 ## 子变更状态表
 

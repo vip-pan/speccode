@@ -136,7 +136,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 ### Requirement: 命令衔接链
 
-文档与执行命令的「下一步」引导 SHALL 构成分级链路。公共前段:exploring→creating-feature→creating-worktree→proposing(定层)。分层段:Tier 1 走 applying→requesting-code-review;Tier 2 走 writing-plans→subagent-driven-development 或 executing-plans;Tier 3 走 brainstorming→writing-plans(硬门禁)→subagent-driven-development 或 executing-plans。公共后段:(syncing→archiving)→finishing-worktree→finishing-feature。其中:writing-plans 完成后 MUST 引导二选一执行命令;三条执行路径(subagent-driven-development / executing-plans / applying)的完成点 MUST 走 requesting-code-review;systematic-debugging 的修复实现阶段 MUST 联动 test-driven-development 与 verification-before-completion。
+文档与执行命令的「下一步」引导 SHALL 构成分级链路。公共前段:exploring→creating-feature→creating-worktree→proposing(定层)。分层段:Tier 1 走 applying→requesting-code-review;Tier 2 走 writing-plans→subagent-driven-development 或 executing-plans;Tier 3 走 brainstorming→writing-plans(硬门禁)→subagent-driven-development 或 executing-plans。公共后段:(syncing→archiving)→(testing,可选,需用户在场,auto 模式 MUST NOT 自动衔接)→finishing-worktree→finishing-feature。其中:writing-plans 完成后 MUST 引导二选一执行命令;三条执行路径(subagent-driven-development / executing-plans / applying)的完成点 MUST 走 requesting-code-review;systematic-debugging 的修复实现阶段 MUST 联动 test-driven-development 与 verification-before-completion。
 
 #### Scenario: writing-plans 终态引导
 - **WHEN** writing-plans 完成计划编写
@@ -148,7 +148,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 #### Scenario: executing-plans 完成点 review
 - **WHEN** executing-plans 全部任务完成并验证
-- **THEN** MUST 按 requesting-code-review 派发审查后才进入收尾(syncing/archiving/finishing-worktree)
+- **THEN** MUST 按 requesting-code-review 派发审查后才进入收尾(syncing/archiving/可选 testing/finishing-worktree)
 
 #### Scenario: applying 完成 review
 - **WHEN** applying 全部条目完成并验证

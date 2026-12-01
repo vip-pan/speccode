@@ -81,7 +81,7 @@ description: "Execute an implementation plan in batches within this session, wit
 
 **长会话主动记忆**:在以下时机 MUST 主动执行 write-memory(append),不等命令出入口:①每个 task 完成时;②会话上下文显著增长(接近 compact 风险);③compact 恢复后继续工作的首个阶段完成时。写入内容 MUST 是关键决策/进度/待办的摘要,并经用户确认或遵循本命令内置判据。
 
-- **收尾路由**:若 `speccode/changes/<slug>/` 存在(有落地文档)→ 手动模式向用户提问(给出选项)询问、auto 模式自动衔接执行 `/speccode:syncing`,判断依据不充分时 MUST 默认询问而非自动衔接,随后依次 `/speccode:archiving` → `/speccode:finishing-worktree`(顺序硬约束:syncing/archiving 需在开发分支(`<type>/<slug>`、非 trunk)上运行,finishing-worktree 会移除 worktree);若不存在 → 直接执行 `/speccode:finishing-worktree`。
+- **收尾路由**:若 `speccode/changes/<slug>/` 存在(有落地文档)→ 手动模式向用户提问(给出选项)询问、auto 模式自动衔接执行 `/speccode:syncing`,判断依据不充分时 MUST 默认询问而非自动衔接,随后依次 `/speccode:archiving` →(`/speccode:testing`,可选——需用户在场,auto 模式 MUST NOT 自动衔接执行 `/speccode:testing`)→ `/speccode:finishing-worktree`(顺序硬约束:syncing/archiving 需在开发分支(`<type>/<slug>`、非 trunk)上运行,finishing-worktree 会移除 worktree);若不存在 → 直接执行 `/speccode:finishing-worktree`。
 - **REQUIRED SUB-SKILL:** 按上述收尾路由执行(`/speccode:finishing-worktree` 为最终收尾)
 - 按该命令验证测试、呈现选项、执行选择
 

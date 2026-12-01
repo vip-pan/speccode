@@ -139,3 +139,21 @@ test('reconcile: 不传 worktreeDir 时按中性缺省根解析(与 detect 单�
   assert.ok(res.orphans.some((o) => o.includes('stray')), 'stray 必须经缺省根识别为 orphan');
   rmSync(repo, { recursive: true, force: true });
 });
+
+test('v3 reconcile: the test worktree under worktreeDir/test is not an orphan, a stray sibling still is', () => {
+  // `testing` creates <worktree_dir>/test/ on purpose and never registers it in
+  // state; it is recognised by path (the branch name plays no part)
+  const repo = realpathSync(makeRepo());
+  const sc = join(repo, '.speccode');
+  const wtdir = join(repo, 'wts');
+  mkdirSync(wtdir, { recursive: true });
+  addWorktree(repo, join(wtdir, 'test'), 'feature/looks-registered');   // the path decides, not the branch name
+  addWorktree(repo, join(wtdir, 'elsewhere'), 'test/master');            // the branch name does not decide
+  addWorktree(repo, join(wtdir, 'test-x'), 'feature/prefix-sibling');    // a prefix sibling is not "under test/"
+  addWorktree(repo, join(wtdir, 'stray'), 'feature/stray');
+  addWorktree(repo, join(wtdir, 'test', 'nested'), 'feature/nested');      // "之下": a worktree nested under test/ is excluded too
+  const res = reconcile(sc, { cwd: repo, worktreeDir: wtdir });
+  assert.deepEqual(res.orphans.map((p) => p.slice(wtdir.length + 1)).sort(), ['elsewhere', 'stray', 'test-x'],
+    'only the worktrees outside <worktree_dir>/test/ are orphans');
+  rmSync(repo, { recursive: true, force: true });
+});
