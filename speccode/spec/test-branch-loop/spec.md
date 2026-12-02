@@ -8,7 +8,7 @@
 
 ### Requirement: 测试 worktree 与测试分支
 
-speccode SHALL 为每个仓库维护至多一个测试 worktree,路径固定为 `<worktree_dir>/test/`(绝对路径:`worktree_dir` 相对时为 `<主仓根>/<worktree_dir>/test/`),分支固定为 `test/<default-branch>`(如 `test/main`),基点为 trunk 的最新提交(先 `fetch`,失败时用本地 trunk 并说明)。测试分支 MUST NOT 带编号、MUST NOT 登记为 state 条目;`parse-branch` 对它的结果 MUST NOT 被任何命令依赖。首次使用时 `/speccode:testing` MUST 以 `git -C <主仓根> worktree add <测试 worktree> -b test/<default-branch> <trunk tip>` 创建,之后复用。测试 worktree 由路径识别归属,对账 MUST NOT 把它计为孤儿。其他 speccode 命令 MUST NOT 在测试 worktree 内运行;testing 自身在测试 worktree 内只执行测试命令,并 MUST 在后续步骤前离开该目录。
+speccode SHALL 为每个仓库维护至多一个测试 worktree,路径固定为 `<worktree_dir>/test/`(绝对路径:`worktree_dir` 相对时为 `<主仓根>/<worktree_dir>/test/`),分支固定为 `test/<default-branch>`(如 `test/main`),基点为 trunk 的最新提交(先 `fetch`,失败时用本地 trunk 并说明)。测试分支 MUST NOT 带编号;`parse-branch` 对它的结果 MUST NOT 被任何命令依赖。首次使用时 `/speccode:testing` MUST 以 `git -C <主仓根> worktree add <测试 worktree> -b test/<default-branch> <trunk tip>` 创建,之后复用。测试 worktree 由路径识别归属,`status` 的「未登记的 worktree」行与 `reset` 的在飞检查 MUST NOT 把它计入。其他 speccode 命令 MUST NOT 在测试 worktree 内运行;testing 自身在测试 worktree 内只执行测试命令,并 MUST 在后续步骤前离开该目录。
 
 #### Scenario: 首次运行创建测试 worktree
 - **WHEN** `<worktree_dir>/test/` 不存在,用户执行 `/speccode:testing`

@@ -97,6 +97,7 @@ test('repoMergeConfig parses gh api fields; non-squash-only detected', () => {
   } });
   assert.deepEqual(cfg, { allowSquash: true, allowMerge: true, allowRebase: false });
   assert.equal(isSquashOnly(cfg), false);
+  assert.equal(isSquashOnly(null), false);
   assert.equal(calls[0][0], 'gh');
   assert.ok(calls[0][1][0] === 'api' && calls[0][1][1] === 'repos/{owner}/{repo}');
 });

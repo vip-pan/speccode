@@ -31,8 +31,8 @@ test('runVerb rejects unknown verbs with ok:false', () => {
 test('runVerb guards payload verbs against a non-object payload', () => {
   for (const payload of ['str', null, 42]) {
     assert.deepEqual(
-      runVerb('write-state', { 'json-stdin': true, payload, branch: 'feature/x', cwd: '/' }),
-      { ok: false, error: 'write-state requires a JSON object payload' },
+      runVerb('write-config', { 'json-stdin': true, payload, cwd: '/' }),
+      { ok: false, error: 'write-config requires a JSON object payload' },
     );
   }
 });
@@ -47,9 +47,6 @@ test('runVerb converts handler throws into ok:false', () => {
 test('STDIN_MODE declares every stdin-reading verb and nothing else', () => {
   assert.deepEqual(STDIN_MODE, {
     'write-config': 'payload',
-    'write-state': 'payload',
-    'write-memory': 'payload',
-    'rename-memory': 'payload',
     'run-hook': 'fragment',
   });
   for (const verb of Object.keys(STDIN_MODE)) assert.ok(verb in VERBS, `${verb} is a verb`);
@@ -90,9 +87,8 @@ test('CLI front runs when invoked through an npm-style symlink (no .mjs suffix)'
 });
 
 test('CLI front reports invalid stdin JSON uniformly for every payload verb', () => {
-  const extra = ['--branch', 'feature/x', '--to', 'feature/y', '--rel', 'x.md'];
   for (const verb of Object.keys(STDIN_MODE).filter((v) => STDIN_MODE[v] === 'payload')) {
-    const r = spawnSync('node', [CLI_BIN, verb, '--cwd', process.cwd(), ...extra, '--json-stdin'],
+    const r = spawnSync('node', [CLI_BIN, verb, '--cwd', process.cwd(), '--json-stdin'],
       { encoding: 'utf8', input: '{not json' });
     assert.equal(r.status, 1, `${verb} exits 1`);
     assert.deepEqual(JSON.parse(r.stdout.trim()), { ok: false, error: 'invalid JSON on stdin' }, verb);
@@ -172,6 +168,15 @@ test('usedBranchIds collects ids from local and remote-tracking branches in both
     assert.equal(g.status, 0, g.stderr);
   }
   assert.deepEqual(usedBranchIds(repo), new Set(['0000000a', '0000000b', '0000000c', '0000000d', '0000000f', '00000010', '00000011']));
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('new-branch-id never returns an id a numbered branch already uses (forced collision, real listTaken)', () => {
+  const repo = makeRepo();
+  const g = spawnSync('git', ['branch', 'feature/00000000-x'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(g.status, 0, g.stderr);
+  assert.deepEqual(newBranchId(repo, { randomBytes: () => Buffer.alloc(4) }),
+    { ok: false, error: 'no free branch id after 20 attempts' });
   rmSync(repo, { recursive: true, force: true });
 });
 

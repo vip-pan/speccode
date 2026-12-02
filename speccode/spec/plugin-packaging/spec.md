@@ -50,7 +50,7 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 
 ### Requirement: plugin.json 元数据
 
-`.claude-plugin/plugin.json` SHALL 声明 `name: "speccode"`(提供 `/speccode:` 命名空间)、`version`(MUST 为合法语义化版本,且与根 `CHANGELOG.md` 最新版本小节一致——规格 MUST NOT 把 version 钉死为字面量,否则每次发版必然制造规格漂移)、`description`、`author`(含 `name`)、`license`,并 SHOULD 声明 `homepage`、`repository`、`keywords`(含 `"sdd"`、`"tdd"`、`"hooks"`、`"memory"` 等)。
+`.claude-plugin/plugin.json` SHALL 声明 `name: "speccode"`(提供 `/speccode:` 命名空间)、`version`(MUST 为合法语义化版本,且与根 `CHANGELOG.md` 最新版本小节一致——规格 MUST NOT 把 version 钉死为字面量,否则每次发版必然制造规格漂移)、`description`、`author`(含 `name`)、`license`,并 SHOULD 声明 `homepage`、`repository`、`keywords`(含 `"sdd"`、`"tdd"`、`"hooks"` 等)。
 
 #### Scenario: plugin.json 必填与推荐字段
 - **WHEN** 读取 `.claude-plugin/plugin.json`
@@ -73,7 +73,7 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 - **THEN** 引擎调用写作 `speccode <verb> --cwd .`,不存在 `speccode.mjs <verb>`、`node plugins/speccode/...`、`node .claude/speccode/...` 或 `node ${CLAUDE_PLUGIN_ROOT}` 形态的引用
 
 #### Scenario: stdin 管道写法兼容
-- **WHEN** 命令需写入 config/state
+- **WHEN** 命令需写入 config
 - **THEN** 写作 `echo '<json>' | speccode <verb> --cwd . --json-stdin`,wrapper 与直调两种入口下管道数据均正常进入 stdin
 
 #### Scenario: 引擎 wrapper 可执行性
@@ -94,22 +94,22 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 
 ### Requirement: 插件源码与运行时数据边界
 
-插件源码(仓库根的 `.claude-plugin/`、`skills/`、`bin/`、`lib/`、`hooks/`、`references/`、`tests/`)SHALL 被 git 跟踪。speccode 在目标项目产生的运行时数据 `.speccode/`(config + state)SHALL 落在目标项目仓库根(由引擎 `repoRoot` + `speccodeDirOf` 定位),与插件安装位置解耦;引擎 SHALL NOT 把状态写入 `${CLAUDE_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_DATA}`。
+插件源码(仓库根的 `.claude-plugin/`、`skills/`、`bin/`、`lib/`、`hooks/`、`references/`、`tests/`)SHALL 被 git 跟踪。speccode 在目标项目产生的运行时数据 `.speccode/`(config、备份、SDD 与 brainstorm 工件)SHALL 落在目标项目仓库根(由引擎 `repoRoot` + `speccodeDirOf` 定位),与插件安装位置解耦;引擎 SHALL NOT 把数据写入 `${CLAUDE_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_DATA}`。
 
 #### Scenario: 运行时数据落目标项目根
 - **WHEN** 在任意目标项目执行 speccode 命令
-- **THEN** `.speccode/config.json` 与 state 写入该目标项目的仓库根,与 speccode 插件装在何处无关
+- **THEN** `.speccode/config.json` 写入该目标项目的仓库根,与 speccode 插件装在何处无关
 
 #### Scenario: 插件源码不混入运行时数据
 - **WHEN** 检查插件根目录树
-- **THEN** 不含 `.speccode/`、`config.json`、`state/` 等运行时数据;这些只出现在目标项目根
+- **THEN** 不含 `.speccode/`、`config.json` 等运行时数据;这些只出现在目标项目根
 
 ### Requirement: 命令正文手写路径与引擎一致
 
-命令正文里手写的 `.speccode/` 相对路径(`reset` 的 `rm -rf .speccode/state/`、`reset` 询问清理的 `.speccode/memory/` 与 `.speccode/sdd/` 等)SHALL 以 `--cwd` 指向的项目根为基准,与引擎 `speccodeDirOf(cwd)` 解析的目录一致。这保证裸调方案下命令正文的手写路径与引擎写入路径落在同一 `.speccode/` 目录。
+命令正文里手写的 `.speccode/` 相对路径(`reset` 询问清理的 `.speccode/sdd/`、`.speccode/brainstorm/` 与遗留的 `.speccode/state/`、`.speccode/memory/` 等)SHALL 以 `--cwd` 指向的项目根为基准,与引擎 `speccodeDirOf(cwd)` 解析的目录一致。这保证裸调方案下命令正文的手写路径与引擎写入路径落在同一 `.speccode/` 目录。
 
 #### Scenario: 手写路径与引擎写入路径一致
-- **WHEN** 命令正文执行 `rm -rf .speccode/state/`(reset)或引用 `.speccode/memory/`、`.speccode/sdd/`(reset 清理询问、SDD 工作区),且 `--cwd .` 指向目标项目根
+- **WHEN** 命令正文引用 `.speccode/sdd/`、`.speccode/brainstorm/`、遗留的 `.speccode/state/`(reset 清理询问、SDD 工作区),且 `--cwd .` 指向目标项目根
 - **THEN** 这些手写路径解析到的目录与 `speccode resolve-speccode-dir --cwd .` 返回的 `speccodeDir` 相同(均为 `<repoRoot>/.speccode`),不会因裸调方式改变基准
 
 #### Scenario: 不出现已删除机制的用例
@@ -251,7 +251,6 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 #### Scenario: Release 不替代更新检测
 - **WHEN** 审计插件更新机制的文档与 spec
 - **THEN** 更新触发条件仅表述为「marketplace 仓库 git 拉取后 `plugin.json` version 变化」,任何文档 MUST NOT 声称 GitHub Release/tag 会触发用户侧自动更新
-
 
 ### Requirement: references 自包含与品牌中立
 

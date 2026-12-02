@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TYPES, validateSlug, validateBranch, branchToStateName, stateNameToBranch,
+  TYPES, validateSlug,
   FEATURE_TYPES, SUB_TYPE, BRANCH_TYPES, BRANCH_ID_RE, TITLE_RE, parseBranchName, randomBranchId, generateBranchId,
 } from '../lib/slug.mjs';
 
@@ -21,25 +21,6 @@ test('validateSlug rejects illegal chars', () => {
   assert.ok(!validateSlug('pay ment'));  // space
   assert.ok(!validateSlug('pay/ment'));  // slash
   assert.ok(!validateSlug(''));          // empty
-});
-
-test('validateBranch requires <type>/<slug> shape', () => {
-  assert.ok(validateBranch('feature/payment'));
-  assert.ok(validateBranch('bugfix/pay-ment'));
-  assert.ok(!validateBranch('feature'));            // no slash
-  assert.ok(!validateBranch('feature/pay/ment'));   // two slashes
-  assert.ok(!validateBranch('wip/payment'));        // bad type
-  assert.ok(!validateBranch('feature/Payment'));    // bad slug
-});
-
-test('branchToStateName uses double underscore', () => {
-  assert.equal(branchToStateName('feature/payment'), 'feature__payment');
-  assert.equal(branchToStateName('bugfix/pay-ment'), 'bugfix__pay-ment');
-});
-
-test('stateNameToBranch inverts branchToStateName', () => {
-  assert.equal(stateNameToBranch('feature__payment'), 'feature/payment');
-  assert.equal(stateNameToBranch('bugfix__pay-ment'), 'bugfix/pay-ment');
 });
 
 test('numbered naming constants', () => {
@@ -110,21 +91,6 @@ test('parseBranchName rejects what is neither numbered nor legacy', () => {
 test('worktree/ only accepts the numbered sub-change form', () => {
   assert.equal(parseBranchName('worktree/payment').ok, false);
   assert.match(parseBranchName('worktree/payment').error, /worktree\/<parent id>-<title>/);
-});
-
-test('validateBranch accepts all three legal forms and rejects the rest', () => {
-  assert.ok(validateBranch('feature/a1b2c3d4-checkout-flow'));
-  assert.ok(validateBranch('worktree/a1b2c3d4-cart'));
-  assert.ok(validateBranch('feature/payment'));
-  assert.ok(!validateBranch('worktree/payment'));
-  assert.ok(!validateBranch('feature/A1B2C3D-checkout'));
-  assert.ok(!validateBranch('feature/a1b2c3d4-'));
-});
-
-test('branchToStateName and stateNameToBranch work for numbered names', () => {
-  assert.equal(branchToStateName('feature/a1b2c3d4-checkout-flow'), 'feature__a1b2c3d4-checkout-flow');
-  assert.equal(branchToStateName('worktree/a1b2c3d4-cart'), 'worktree__a1b2c3d4-cart');
-  assert.equal(stateNameToBranch('worktree__a1b2c3d4-cart'), 'worktree/a1b2c3d4-cart');
 });
 
 test('randomBranchId yields 8 lowercase hex chars from 4 bytes', () => {

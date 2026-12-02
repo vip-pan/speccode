@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
 import { makeRepo, commitFile } from './helpers/tmprepo.mjs';
 import { writeJsonAtomic } from '../lib/atomic.mjs';
+import { validateConfigShape } from '../lib/config.mjs';
 import { parseArgs } from '../bin/speccode.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -18,8 +19,8 @@ function runCli(cwd, ...args) {
 }
 
 test('parseArgs handles --k v, --k=v, and bool flags', () => {
-  const { verb, flags } = parseArgs(['reconcile', '--cwd', '/x', '--json=1', '--force']);
-  assert.equal(verb, 'reconcile');
+  const { verb, flags } = parseArgs(['query-pr', '--cwd', '/x', '--json=1', '--force']);
+  assert.equal(verb, 'query-pr');
   assert.equal(flags.cwd, '/x');
   assert.equal(flags.json, '1');
   assert.equal(flags.force, true);
@@ -30,18 +31,7 @@ test('resolve-speccode-dir returns <gitroot>/.speccode', () => {
   const { code, json } = runCli(repo, 'resolve-speccode-dir', '--cwd', repo);
   assert.equal(code, 0);
   assert.ok(json.ok);
-  assert.ok(json.speccodeDir.endsWith('/.speccode'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile verb on empty repo returns ok with empty arrays', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, '.speccode', 'state', 'features'), { recursive: true });
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.orphans, []);
-  assert.deepEqual(json.conflicts, []);
+  assert.equal(json.speccodeDir, join(realpathSync(repo), '.speccode'));
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -79,23 +69,6 @@ test('write-config passes a legacy language key through untouched (field retired
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('write-state then feature-progress reflects it', () => {
-  const repo = makeRepo();
-  const state = JSON.stringify({
-    branch: 'feature/demo', type: 'feature', worktree: '/wt/demo', merge_target: 'master',
-    status: 'completed', completed_at: '2026-07-10T00:00:00.000Z',
-    created_at: '2026-07-10T00:00:00.000Z', initial_branch: 'master',
-  });
-  const w = spawnSync('node',
-    [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/demo', '--json-stdin'],
-    { cwd: repo, input: state, encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const r = runCli(repo, 'feature-progress', '--cwd', repo, '--branch', 'feature/demo');
-  assert.equal(r.json.total, 1);
-  assert.equal(r.json.completed, 1);
-  rmSync(repo, { recursive: true, force: true });
-});
-
 test('resolve-speccode-dir inside a linked worktree resolves to the main repo .speccode', () => {
   const repo = realpathSync(makeRepo());
   const wtPath = join(repo, '.claude', 'worktrees', 'wt-probe');
@@ -111,58 +84,6 @@ test('resolve-speccode-dir inside a linked worktree resolves to the main repo .s
   assert.equal(json.speccodeDir, join(repo, '.speccode'));
 
   spawnSync('git', ['worktree', 'remove', wtPath, '--force'], { cwd: repo, encoding: 'utf8' });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile without --advance-pr leaves pr_open worktree untouched', () => {
-  const repo = makeRepo();
-  const cfg = JSON.stringify({ version: 1, pr_tool: 'gh' });
-  spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: cfg, encoding: 'utf8' });
-  const state = JSON.stringify({
-    branch: 'feature/p', type: 'feature', worktree: null, merge_target: 'master',
-    status: 'pr_open', pr_number: 42,
-    created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-  });
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/p', '--json-stdin'],
-    { cwd: repo, input: state, encoding: 'utf8' });
-
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.advanced, []);
-  const after = runCli(repo, 'feature-progress', '--cwd', repo, '--branch', 'feature/p');
-  assert.equal(after.json.completed, 0);
-  const onDisk = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', 'feature__p.json'), 'utf8'));
-  assert.equal(onDisk.status, 'pr_open');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile with --advance-pr but pr_tool=none does not crash and does not advance', () => {
-  const repo = makeRepo();
-  const cfg = JSON.stringify({ version: 1, pr_tool: 'none' });
-  spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: cfg, encoding: 'utf8' });
-  const state = JSON.stringify({
-    feature_branch: 'feature/p', status: 'in_progress',
-    worktrees: { 'worktree-p': { status: 'pr_open', pr_number: 42 } },
-  });
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/p', '--json-stdin'],
-    { cwd: repo, input: state, encoding: 'utf8' });
-
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo, '--advance-pr');
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.advanced, []);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile with --advance-pr and no config at all does not crash', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo, '--advance-pr');
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.advanced, []);
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -200,61 +121,6 @@ test('write-config without --json-stdin returns ok:false and exit 1', () => {
   const json = JSON.parse(r.stdout.trim());
   assert.equal(json.ok, false);
   assert.ok(json.error.includes('--json-stdin'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-state without --json-stdin returns ok:false and exit 1', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/x'],
-    { cwd: repo, input: JSON.stringify({}), encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.equal(JSON.parse(r.stdout.trim()).ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile treats unregistered worktrees under config worktree_dir as orphans', () => {
-  const repo = realpathSync(makeRepo());
-  const wtdir = join(repo, 'wts');
-  mkdirSync(wtdir, { recursive: true });
-  spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: wtdir }), encoding: 'utf8' });
-  // unregistered (no state entry): half-created worktrees are reconcile's own problem
-  const add = spawnSync('git', ['worktree', 'add', join(wtdir, 'stray'), '-b', 'feature/stray'],
-    { cwd: repo, encoding: 'utf8' });
-  assert.equal(add.status, 0, add.stderr);
-
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.conflicts, []);
-  assert.ok(json.orphans.length === 1 && json.orphans[0].includes('stray'),
-    `expected the stray worktree as orphan, got ${JSON.stringify(json.orphans)}`);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile works with unknown/old keys in config (unknown-key tolerance)', () => {
-  const repo = makeRepo();
-  spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 1, worktree_prefix: '' }), encoding: 'utf8' });
-  // Unknown/old config keys are plain ignored; HEAD on a non-worktree branch
-  // must not be bogusly self-registered as its own worktree.
-  const co = spawnSync('git', ['checkout', '-b', 'feature/p'], { cwd: repo, encoding: 'utf8' });
-  assert.equal(co.status, 0, co.stderr);
-  commitFile(repo, 'p.txt', 'p\n', 'feature p commit');
-  const state = JSON.stringify({ branch: 'feature/p', type: 'feature', worktree: null,
-    merge_target: 'master', status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master' });
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/p', '--json-stdin'],
-    { cwd: repo, input: state, encoding: 'utf8' });
-
-  const { code, json } = runCli(repo, 'reconcile', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.deepEqual(json.orphans, []);
-  assert.deepEqual(json.conflicts, []);
-  assert.equal(json.features.length, 1, '分支登记不丢');
-  const after = runCli(repo, 'feature-progress', '--cwd', repo, '--branch', 'feature/p');
-  assert.equal(after.json.total, 1);
-  assert.equal(after.json.worktree, null);
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -417,194 +283,6 @@ test('run-hook with invalid JSON stdin still exits 0 and surfaces a warning', ()
   rmSync(repo, { recursive: true, force: true });
 });
 
-test('read-memory returns null when absent', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(code, 0);
-  assert.deepEqual(json, { ok: true, memory: null });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory then read-memory round-trips (append mode)', () => {
-  const repo = makeRepo();
-  const w1 = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'append', content: 'line1\n' }), encoding: 'utf8' });
-  assert.equal(w1.status, 0);
-  const w2 = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'append', content: 'line2\n' }), encoding: 'utf8' });
-  assert.equal(w2.status, 0);
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(r.json.memory, 'line1\nline2\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory without --json-stdin returns ok:false', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x'],
-    { cwd: repo, input: '{}', encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.equal(JSON.parse(r.stdout.trim()).ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory rejects invalid mode', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'upsert', content: 'x' }), encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.equal(JSON.parse(r.stdout.trim()).ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-memory inside a linked worktree resolves to the main repo memory', () => {
-  const repo = realpathSync(makeRepo());
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'shared\n' }), encoding: 'utf8' });
-  const wtPath = join(repo, '.claude', 'worktrees', 'wt-mem');
-  mkdirSync(join(repo, '.claude', 'worktrees'), { recursive: true });
-  const add = spawnSync('git', ['worktree', 'add', wtPath, '-b', 'worktree-mem', 'HEAD'],
-    { cwd: repo, encoding: 'utf8' });
-  assert.equal(add.status, 0, add.stderr);
-  const r = runCli(wtPath, 'read-memory', '--cwd', wtPath, '--branch', 'feature/x');
-  assert.equal(r.json.memory, 'shared\n');
-  spawnSync('git', ['worktree', 'remove', wtPath, '--force'], { cwd: repo, encoding: 'utf8' });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory rejects an invalid branch name', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'worktree-typo', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'append', content: 'x\n' }), encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  const json = JSON.parse(r.stdout.trim());
-  assert.equal(json.ok, false);
-  assert.ok(json.error.includes('invalid branch'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-memory rejects an invalid branch name', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'worktree-typo');
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory rejects the legacy bare _exploring key', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'explored\n' }), encoding: 'utf8' });
-  assert.equal(w.status, 1, '无斜杠 _exploring 键已退役');
-  assert.equal(JSON.parse(w.stdout.trim()).ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory accepts the _knowledge sentinel branch', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_knowledge', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'distilled\n' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  assert.ok(JSON.parse(w.stdout.trim()).ok);
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', '_knowledge');
-  assert.equal(r.json.memory, 'distilled\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory accepts an _exploring topic branch', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/payment-rework', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'append', content: 'topic notes\n' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', '_exploring/payment-rework');
-  assert.equal(r.json.memory, 'topic notes\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory rejects an invalid _exploring topic', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/Bad_Topic', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'x' }), encoding: 'utf8' });
-  assert.equal(w.status, 1);
-  assert.ok(JSON.parse(w.stdout.trim()).error.includes('invalid branch'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('list-memory lists only _exploring topics', () => {
-  const repo = makeRepo();
-  for (const branch of ['_exploring/b-p1', '_exploring/a', 'feature/c']) {
-    const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', branch, '--json-stdin'],
-      { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'x\n' }), encoding: 'utf8' });
-    assert.equal(w.status, 0);
-  }
-  const r = runCli(repo, 'list-memory', '--cwd', repo);
-  assert.equal(r.json.ok, true);
-  assert.deepEqual(r.json.topics, ['_exploring/a', '_exploring/b-p1']);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('rename-memory adopts an exploring topic into a feature memory', () => {
-  const repo = makeRepo();
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/payment-rework', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'conclusions\n' }), encoding: 'utf8' });
-  const r = spawnSync('node', [BIN, 'rename-memory', '--cwd', repo, '--branch', '_exploring/payment-rework',
-    '--to', 'feature/payment-rework', '--json-stdin'],
-    { cwd: repo, input: '{}', encoding: 'utf8' });
-  assert.equal(r.status, 0);
-  assert.ok(JSON.parse(r.stdout.trim()).ok);
-  assert.equal(runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/payment-rework').json.memory, 'conclusions\n');
-  assert.equal(runCli(repo, 'read-memory', '--cwd', repo, '--branch', '_exploring/payment-rework').json.memory, null);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('rename-memory refuses when the target already exists', () => {
-  const repo = makeRepo();
-  const write = (branch, content) => spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', branch, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content }), encoding: 'utf8' });
-  write('_exploring/a', 'exploring\n');
-  write('feature/b', 'existing\n');
-  const r = spawnSync('node', [BIN, 'rename-memory', '--cwd', repo, '--branch', '_exploring/a', '--to', 'feature/b', '--json-stdin'],
-    { cwd: repo, input: '{}', encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  assert.ok(JSON.parse(r.stdout.trim()).error.includes('already exists'));
-  assert.equal(runCli(repo, 'read-memory', '--cwd', repo, '--branch', '_exploring/a').json.memory, 'exploring\n');
-  assert.equal(runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/b').json.memory, 'existing\n');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('read-memory accepts the _knowledge sentinel branch (returns null when absent)', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'read-memory', '--cwd', repo, '--branch', '_knowledge');
-  assert.equal(code, 0);
-  assert.deepEqual(json, { ok: true, memory: null });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-// Form anchor for the command prose: multi-line JSON with \n escapes arrives via
-// stdin exactly like a quoted heredoc (echo '<json>' would mangle it under zsh).
-test('write-memory round-trips multi-line content byte-for-byte via stdin (heredoc form)', () => {
-  const repo = makeRepo();
-  const content = '# 摘要\n- 决策: 用 heredoc 传 JSON\n- 进度: task 3 done\n';
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: `${JSON.stringify({ mode: 'replace', content })}\n`, encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  assert.ok(JSON.parse(w.stdout.trim()).ok);
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(r.json.memory, content);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-memory round-trips content containing single quotes', () => {
-  const repo = makeRepo();
-  const content = "user's decision: don't split the repo\n";
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'append', content }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  assert.ok(JSON.parse(w.stdout.trim()).ok);
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(r.json.memory, content);
-  rmSync(repo, { recursive: true, force: true });
-});
-
 test('resolve-worktree-dir: 仓库外 worktree_dir → ignore.scope outside(无 fatal)', () => {
   const repo = makeRepo();
   const outside = mkdtempSync(join(tmpdir(), 'speccode-outside-'));
@@ -651,30 +329,6 @@ test('knowledge verbs are unknown verbs now (exit 1, ok:false, "unknown verb" er
     assert.equal(json.ok, false);
     assert.equal(json.error, `unknown verb: ${v}`);
   }
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('a trailing flag with no value hits the usage guard, not a TypeError (read-memory --branch)', () => {
-  const repo = makeRepo();
-  // `--branch` as the trailing flag with nothing after it parses to boolean
-  // `true` (parseArgs), not a missing value; handlers guard with `=== true`.
-  const { code, json } = runCli(repo, 'read-memory', '--cwd', repo, '--branch');
-  assert.equal(code, 1);
-  assert.equal(json.ok, false);
-  assert.equal(json.error, 'read-memory requires --branch <F>');
-  assert.ok(!/is not a function/.test(json.error || ''), `expected a clean error, got: ${json.error}`);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('a trailing flag with no value never writes (write-memory --branch)', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ mode: 'replace', content: 'x' }), encoding: 'utf8' });
-  assert.equal(r.status, 1);
-  const out = JSON.parse(r.stdout.trim());
-  assert.equal(out.ok, false);
-  assert.equal(out.error, 'write-memory requires --branch <F>');
-  assert.ok(!existsSync(join(repo, '.speccode', 'memory')), 'no memory file may be created');
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -815,51 +469,12 @@ test('syncing.md documents capability RENAME handling via rename-from metadata',
   assert.ok(/grep 旧 capability 名/.test(md), 'syncing.md must require a repo-wide grep for the old capability name');
 });
 
-test('write-state lands in state/branches and feature-progress reads it back', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/x', '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ branch: 'feature/x', type: 'feature', worktree: null,
-      status: 'pending', created_at: '2026-09-02T00:00:00.000Z', initial_branch: 'main' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  assert.ok(existsSync(join(repo, '.speccode', 'state', 'branches', 'feature__x.json')));
-  const p = spawnSync('node', [BIN, 'feature-progress', '--cwd', repo, '--branch', 'feature/x'], { cwd: repo, encoding: 'utf8' });
-  assert.equal(p.status, 0);
-  assert.equal(JSON.parse(p.stdout.trim()).total, 1);
-  rmSync(repo, { recursive: true, force: true });
-});
-
 test('migrate-state verb no longer exists', () => {
   const repo = makeRepo();
   const r = spawnSync('node', [BIN, 'migrate-state', '--cwd', repo, '--json-stdin'],
     { cwd: repo, input: '{}', encoding: 'utf8' });
   assert.equal(r.status, 1, '未知 verb → exit 1');
   assert.equal(JSON.parse(r.stdout.trim()).ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('reconcile resolves a relative config worktree_dir against the repo root, not process cwd', () => {
-  const repo = realpathSync(makeRepo());
-  const wtdir = join(repo, 'wts');
-  mkdirSync(wtdir, { recursive: true });
-  spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: 'wts' }), encoding: 'utf8' });
-  // unregistered (no state entry): half-created worktrees are reconcile's own problem
-  const add = spawnSync('git', ['worktree', 'add', join(wtdir, 'stray'), '-b', 'feature/stray'],
-    { cwd: repo, encoding: 'utf8' });
-  assert.equal(add.status, 0, add.stderr);
-
-  // Process cwd deliberately NOT the repo: the stray only counts as a managed
-  // orphan if the relative worktree_dir resolves against the repo root (which
-  // the verb derives from --cwd). Resolve-against-process-cwd would look for
-  // <elsewhere>/wts and silently report zero orphans.
-  const elsewhere = mkdtempSync(join(tmpdir(), 'speccode-probe-'));
-  const r = spawnSync('node', [BIN, 'reconcile', '--cwd', repo], { cwd: elsewhere, encoding: 'utf8' });
-  assert.equal(r.status, 0, r.stderr);
-  const json = JSON.parse(r.stdout.trim());
-  assert.ok(json.ok);
-  assert.ok(json.orphans.length === 1 && json.orphans[0].includes('stray'),
-    `expected the stray worktree as orphan, got ${JSON.stringify(json.orphans)}`);
-  rmSync(elsewhere, { recursive: true, force: true });
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -1006,194 +621,6 @@ test('host-mapping docs: five hosts with three sections each, not referenced by 
   }
 });
 
-test('purge-memory verb: e2e delete, idempotent, invalid branch rejected', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, '.speccode', 'memory'), { recursive: true });
-  writeFileSync(join(repo, '.speccode', 'memory', 'feature__x.md'), 'm');
-  const r1 = runCli(repo, 'purge-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(r1.code, 0);
-  assert.deepEqual({ ok: r1.json.ok, purged: r1.json.purged }, { ok: true, purged: true });
-  assert.ok(!existsSync(join(repo, '.speccode', 'memory', 'feature__x.md')));
-  const r2 = runCli(repo, 'purge-memory', '--cwd', repo, '--branch', 'feature/x');
-  assert.equal(r2.code, 0);
-  assert.equal(r2.json.purged, false, '幂等:第二次 purged:false');
-  const bad = runCli(repo, 'purge-memory', '--cwd', repo, '--branch', 'nope');
-  assert.equal(bad.code, 1);
-  assert.equal(bad.json.ok, false);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('list-memory: files annotate completed via state join; topics unchanged', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, '.speccode', 'memory'), { recursive: true });
-  writeFileSync(join(repo, '.speccode', 'memory', 'feature__done.md'), 'm');
-  writeFileSync(join(repo, '.speccode', 'memory', 'feature__live.md'), 'm');
-  writeFileSync(join(repo, '.speccode', 'memory', '_exploring__topic.md'), 'm');
-  // v2 遗留条目不再参与派生:features 目录整体隐形
-  writeFileSync(join(repo, '.speccode', 'memory', 'feature__legacy.md'), 'm');
-  mkdirSync(join(repo, '.speccode', 'state', 'features'), { recursive: true });
-  writeJsonAtomic(join(repo, '.speccode', 'state', 'features', 'feature__legacy.json'), {
-    feature_branch: 'feature/legacy', status: 'in_progress',
-    worktrees: { legacy: { status: 'completed' } },
-  });
-  mkdirSync(join(repo, '.speccode', 'state', 'branches'), { recursive: true });
-  writeJsonAtomic(join(repo, '.speccode', 'state', 'branches', 'feature__done.json'),
-    { branch: 'feature/done', status: 'completed' });
-  writeJsonAtomic(join(repo, '.speccode', 'state', 'branches', 'feature__live.json'),
-    { branch: 'feature/live', status: 'in_progress' });
-  const { code, json } = runCli(repo, 'list-memory', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.topics, ['_exploring/topic'], 'topics 形状不变');
-  const byBranch = Object.fromEntries(json.files.map((f) => [f.branch, f.completed]));
-  assert.deepEqual(byBranch,
-    { 'feature/done': true, 'feature/live': false, 'feature/legacy': null, '_exploring/topic': null });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-// --- worktree-scoped memory homes:state 登记的分支,memory 落其 worktree ---
-// (`worktree` 路径无需真实 `git worktree add`,state 登记即驱动解析。)
-
-test('memory verbs are worktree-scoped for state-registered branches', () => {
-  const repo = makeRepo();
-  const wt = join(repo, 'wt1');
-  mkdirSync(wt, { recursive: true });
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/alpha', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({
-      branch: 'feature/alpha', type: 'feature', worktree: wt, merge_target: 'master',
-      status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-    }) });
-  const w = spawnSync('node', [BIN, 'write-memory', '--cwd', wt, '--branch', 'feature/alpha', '--json-stdin'],
-    { cwd: wt, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'in-worktree' }) });
-  assert.equal(w.status, 0);
-  assert.ok(JSON.parse(w.stdout).path.startsWith(join(wt, '.speccode', 'memory')));
-  const r = runCli(repo, 'read-memory', '--cwd', repo, '--branch', 'feature/alpha');
-  assert.equal(r.json.memory, 'in-worktree'); // 主仓 cwd 也能读到 worktree 记忆(解析按 state)
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('rename-memory adopts a topic from main into the registered worktree', () => {
-  const repo = makeRepo();
-  const wt = join(repo, 'wt1');
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/beta', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({
-      branch: 'feature/beta', type: 'feature', worktree: wt, merge_target: 'master',
-      status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-    }) });
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/topic-b', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'exploration notes' }) });
-  const mv = spawnSync('node', [BIN, 'rename-memory', '--cwd', repo, '--branch', '_exploring/topic-b',
-    '--to', 'feature/beta', '--json-stdin'], { cwd: repo, encoding: 'utf8', input: '{}' });
-  assert.equal(mv.status, 0);
-  assert.ok(JSON.parse(mv.stdout).path.startsWith(join(wt, '.speccode', 'memory')));
-  assert.ok(!existsSync(join(repo, '.speccode', 'memory', '_exploring__topic-b.md')));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('list-memory aggregates main and worktree homes with home annotation', () => {
-  const repo = makeRepo();
-  const wt = join(repo, 'wt1');
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/gamma', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({
-      branch: 'feature/gamma', type: 'feature', worktree: wt, merge_target: 'master',
-      status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-    }) });
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/t-a', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'x' }) });
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/gamma', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'y' }) });
-  const l = runCli(repo, 'list-memory', '--cwd', repo);
-  const byBranch = Object.fromEntries(l.json.files.map((f) => [f.branch, f]));
-  assert.equal(byBranch['_exploring/t-a'].home, 'main');
-  assert.equal(byBranch['feature/gamma'].home, 'worktree');
-  assert.equal(byBranch['feature/gamma'].completed, false);
-  assert.deepEqual(l.json.topics, ['_exploring/t-a'], 'topics 仍只派生自主仓目录');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('list-memory dedups by branch with the worktree home winning over a stale main copy', () => {
-  const repo = makeRepo();
-  const wt = join(repo, 'wt1');
-  spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/dual', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({
-      branch: 'feature/dual', type: 'feature', worktree: wt, merge_target: 'master',
-      status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-    }) });
-  // live copy:write-memory 按 state 登记解析,落在 worktree
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', 'feature/dual', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'live' }) });
-  // stale main copy:write-memory 写不进主目录(EXDEV 双写/陈旧副本场景),直接落盘模拟
-  mkdirSync(join(repo, '.speccode', 'memory'), { recursive: true });
-  writeFileSync(join(repo, '.speccode', 'memory', 'feature__dual.md'), 'stale main copy');
-  spawnSync('node', [BIN, 'write-memory', '--cwd', repo, '--branch', '_exploring/t-a', '--json-stdin'],
-    { cwd: repo, encoding: 'utf8', input: JSON.stringify({ mode: 'replace', content: 'x' }) });
-  const l = runCli(repo, 'list-memory', '--cwd', repo);
-  const dual = l.json.files.filter((f) => f.branch === 'feature/dual');
-  assert.equal(dual.length, 1, '同分支双 home 只留一条(worktree 胜出)');
-  assert.equal(dual[0].home, 'worktree');
-  assert.equal(dual[0].completed, false);
-  assert.deepEqual(l.json.topics, ['_exploring/t-a']);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-// --- memory lifecycle prose 守卫:记忆归属 worktree;收尾 purge 是义务步 ---
-
-test('memory lifecycle wording: no main-shared memory narrative; purge is mandated', () => {
-  const skillsDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills');
-  const banned = [/多个 worktree 共享(一份|同一份) memory/, /主仓定位使同 feature 多 worktree 共享/];
-  const finWt = readFileSync(join(skillsDir, 'finishing-worktree', 'SKILL.md'), 'utf8');
-  // 不止检查 token 存在:purge 步必须排在 worktree remove 之前(否则收尾先删 worktree,记忆无处可清)
-  const purgeIdx = finWt.indexOf('purge-memory');
-  const removeIdx = finWt.indexOf('worktree remove');
-  assert.ok(purgeIdx !== -1 && removeIdx !== -1 && purgeIdx < removeIdx,
-    'finishing-worktree must purge before worktree remove');
-  for (const name of readdirSync(skillsDir).sort()) {
-    const md = readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8');
-    for (const re of banned) assert.ok(!re.test(md), `skills/${name} still claims shared main memory`);
-  }
-});
-
-test('lint-state verb: reports config + state warnings, exit 0', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, '.speccode', 'state', 'branches'), { recursive: true });
-  writeJsonAtomic(join(repo, '.speccode', 'config.json'), { version: 2, trunk: 'main', pr_tool: 'hub' });
-  writeJsonAtomic(join(repo, '.speccode', 'state', 'branches', 'feature__bad.json'),
-    { branch: 'feature/bad', type: 'feature', status: 'done' });
-  const { code, json } = runCli(repo, 'lint-state', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.config.warnings.some((x) => x.includes('pr_tool')), 'config 侧 pr_tool 非法警告');
-  assert.ok(!json.config.warnings.some((x) => x.includes('version')), 'version 不再产出警告');
-  const bad = json.states.find((s) => s.branch === 'feature/bad');
-  assert.ok(bad && bad.warnings.some((x) => x.includes('status')), 'state 侧 status 非法警告');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('write-state gate: branch key mismatch rejected without touching disk', () => {
-  const repo = makeRepo();
-  const r = spawnSync('node', [BIN, 'write-state', '--cwd', repo, '--branch', 'feature/a', '--json-stdin'],
-    { encoding: 'utf8',
-      input: JSON.stringify({ branch: 'feature/b', type: 'feature', status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z' }) });
-  assert.equal(r.status, 1);
-  assert.equal(JSON.parse(r.stdout).ok, false);
-  assert.ok(JSON.parse(r.stdout).error.includes('branch'));
-  assert.equal(existsSync(join(repo, '.speccode', 'state', 'branches', 'feature__a.json')), false, '拒绝时不落盘');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('lint-state: features dir ignored, corrupt JSON described without crashing', () => {
-  const repo = makeRepo();
-  mkdirSync(join(repo, '.speccode', 'state', 'branches'), { recursive: true });
-  mkdirSync(join(repo, '.speccode', 'state', 'features'), { recursive: true });
-  writeJsonAtomic(join(repo, '.speccode', 'state', 'features', 'feature__old.json'),
-    { feature_branch: 'feature/old', status: 'in_progress', worktrees: {} });
-  writeFileSync(join(repo, '.speccode', 'state', 'branches', 'feature__mangled.json'), '{oops');
-  const { code, json } = runCli(repo, 'lint-state', '--cwd', repo);
-  assert.equal(code, 0, 'lint 永不因坏数据 exit 1');
-  assert.ok(!json.states.some((x) => x.branch === 'feature/old'), 'features 目录条目不出现');
-  const mangled = json.states.find((x) => x.branch === 'feature/mangled');
-  assert.ok(mangled && mangled.warnings.some((w) => w.includes('unparseable')));
-  rmSync(repo, { recursive: true, force: true });
-});
-
 test('detect-code-intel-tools verb no longer exists; retired config keys read clean', () => {
   const repo = makeRepo();
   const { code, json } = runCli(repo, 'detect-code-intel-tools', '--cwd', repo);
@@ -1203,9 +630,8 @@ test('detect-code-intel-tools verb no longer exists; retired config keys read cl
     version: 3, initialized_at: '2026-01-01T00:00:00Z', trunk: 'main', remote: 'origin', code_intel_tools: [],
   }));
   assert.equal(rc.code, 0);
-  const lint = runCli(repo, 'lint-state', '--cwd', repo);
-  assert.equal(lint.code, 0);
-  assert.deepEqual(lint.json.config.warnings, []);
+  const cfg = runCli(repo, 'read-config', '--cwd', repo).json.config;
+  assert.deepEqual(validateConfigShape(cfg), []);
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -1243,7 +669,7 @@ test('creating-feature no longer checks out, pushes or adopts memory; it uses th
   }
   for (const kept of ['speccode new-branch-id --cwd .', 'speccode parse-branch --cwd . --branch', 'speccode default-branch --cwd .', 'speccode resolve-worktree-dir --cwd .',
     'git -C <主仓根> worktree add', '否则取 `<主仓根>/<worktree_dir>/<分支名>`', '**预填子变更状态表**', '| — | — | planned |',
-    'feature-template.md', 'speccode/features/', 'kind: "integration"', 'MUST NOT 含 worktree 字段', 'onFeatureCreated', '不要求当前检出在']) {
+    'feature-template.md', 'speccode/features/', 'onFeatureCreated', '不要求当前检出在']) {
     assert.ok(prose.includes(kept), `creating-feature must say: ${kept}`);
   }
 });
@@ -1252,10 +678,10 @@ test('creating-worktree routes numbered features to worktree/<id>-<title> and ke
   const skillsDir = join(__dirname, '..', 'skills');
   const md = readFileSync(join(skillsDir, 'creating-worktree', 'SKILL.md'), 'utf8');
   const prose = proseOf(md);
-  for (const kept of ['## 判定路径', '## 编号路径', '## 旧式路径', '`kind` 为 `feature`', '`kind` 必须为 `sub`', '`kind: "legacy"`',
-    'type: "worktree"', '单子变更的 feature 这一行即父标题', 'MUST NOT 询问', 'MUST NOT 自行挑一个', 'MUST NOT 静默取 `<父标题>`', '子变更状态表', 'in_progress', 'rename-memory --cwd . --branch _exploring/<slug>',
-    'git -C <主仓根> worktree add', '否则取 `<主仓根>/<worktree_dir>/…`', 'git -C <feature worktree 根> add', 'git -C <主仓根> add',
-    '请先 `/speccode:creating-feature`', 'MUST NOT 从 trunk 直接切出', 'MUST NOT 走旧式路径、MUST NOT 创建任何分支', '清单只在 feature worktree 里修改;从子变更 worktree 运行本命令一律报错退出']) {
+  for (const kept of ['## 判定路径', '## 编号路径', '## 旧式路径', '`kind` 为 `feature`', '`kind` 必须为 `sub`', '`kind:"legacy"`',
+    '单子变更的 feature 这一行即父标题', 'MUST NOT 询问', 'MUST NOT 自行挑一个', 'MUST NOT 静默取 `<父标题>`', '子变更状态表', 'in_progress', 
+    'git -C <主仓根> worktree add', 'git -C <feature worktree 根> add', 'git -C <主仓根> add',
+    '或先 `/speccode:creating-feature`', 'MUST NOT 从 trunk 直接切出', 'MUST NOT 走旧式路径、MUST NOT 创建任何分支', '清单只在 feature worktree 里修改;从子变更 worktree 运行本命令一律报错退出']) {
     assert.ok(prose.includes(kept), `creating-worktree must say: ${kept}`);
   }
   const numbered = prose.slice(prose.indexOf('## 编号路径'), prose.indexOf('## 旧式路径'));
@@ -1298,7 +724,6 @@ test('creation commands anchor every git call that takes a path', () => {
     ['creating-feature', cf, '素材里没有列出任何子变更时不预填,表保持为空'],
     ['creating-feature', cf, '`kind` 必须为 `feature`'],
     ['creating-feature', cf, '<type>/<id>-<标题>'],
-    ['creating-feature', cf, 'kind: "integration", children: [], status: "in_progress", created_at, initial_branch: <主干>}'],
     // creating-worktree, numbered path: the checklist is located and read before the title is decided
     ['creating-worktree', cw, '`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`'],
     ['creating-worktree', cw, '清单文件是 `<feature worktree 根>/speccode/features/<父编号>-<父标题>/feature.md`;文件不存在 → 报错'],
@@ -1310,19 +735,16 @@ test('creation commands anchor every git call that takes a path', () => {
     ['creating-worktree', cw, '已有(它是 `planned` 行)→ 把状态改成 `in_progress`、把分支列填上 `<分支名>`'],
     ['creating-worktree', cw, 'git -C <feature worktree 根> add speccode/features/<父编号>-<父标题>/feature.md'],
     ['creating-worktree', cw, 'git -C <feature worktree 根> commit -m "docs(speccode): checklist <父编号>-<父标题> - start <父编号>-<标题>" -- speccode/features/<父编号>-<父标题>/feature.md'],
-    ['creating-worktree', cw, 'merge_target: <feature 分支名>, status: "in_progress", created_at, initial_branch: <feature 分支名>}'],
-    ['creating-worktree', cw, 'worktree: <新 worktree 的绝对路径>'],
     ['creating-worktree', cw, '编辑步骤 2 的清单文件的「子变更状态表」'],
     // creating-worktree, legacy path: checkout verified first, write-back path-limited
-    ['creating-worktree', cw, '`<主仓根>` 的检出在 `<父实体分支>` 上'],
+    ['creating-worktree', cw, '`<主仓根>` 的检出在 `<父 feature 分支>` 上'],
     ['creating-worktree', cw, 'git -C <主仓根> add speccode/features/<父 slug>/feature.md'],
     ['creating-worktree', cw, 'git -C <主仓根> commit -m "docs(speccode): checklist <父 slug> - start <slug>" -- speccode/features/<父 slug>/feature.md'],
   ]) assert.ok(md.includes(line), `${name} must carry: ${line}`);
 });
 
 // End-to-end rehearsals against a real temporary repository and the real engine. They verify
-// the state that results when the skills' steps are carried out (worktrees, checklist, state
-// files, reconcile): the verb calls are real; the git commands are the rehearsals' own (absolute
+// what results when the skills' steps are carried out (worktrees, checklist rows): the verb calls are real; the git commands are the rehearsals' own (absolute
 // worktree_dir, plain add), not read from the skill text — the anchoring rule (-C <主仓根>) is
 // rehearsed separately by the two "relative worktree_dir" cases at the end.
 function sh(cwd, ...args) {
@@ -1331,167 +753,10 @@ function sh(cwd, ...args) {
   return r.stdout.trim();
 }
 
-test('numbered path: creating-feature then creating-worktree produce claimed worktrees, a checklist row and a worktree-typed state', () => {
-  const repo = realpathSync(makeRepo());
-  const wtDir = join(repo, '.speccode', 'worktrees');
-  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
-    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: wtDir,
-  })).code, 0);
-
-  // creating-feature: id, name, validation, worktree cut from the trunk, checklist commit, parent state
-  const id = runCli(repo, 'new-branch-id', '--cwd', repo).json.id;
-  assert.match(id, /^[0-9a-f]{8}$/);
-  const feature = `feature/${id}-checkout-flow`;
-  const parsed = runCli(repo, 'parse-branch', '--cwd', repo, '--branch', feature).json;
-  assert.equal(parsed.kind, 'feature');
-  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
-  sh(repo, 'worktree', 'add', join(wtDir, feature), '-b', feature, trunk);
-  const featureWt = join(wtDir, feature);
-  const slug = `${id}-checkout-flow`;
-  const skillsDir = join(__dirname, '..', 'skills');
-  const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
-  mkdirSync(join(featureWt, 'speccode', 'features', slug), { recursive: true });
-  writeFileSync(join(featureWt, 'speccode', 'features', slug, 'feature.md'), tpl.replace('<分支名 / 之后的部分>', slug));
-  sh(featureWt, 'add', 'speccode/features');
-  sh(featureWt, 'commit', '-m', `docs(speccode): feature ${slug} - checklist`);
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
-    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
-    created_at: '2026-11-30T03:00:00.000Z', initial_branch: trunk,
-  })).code, 0);
-  let rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.deepEqual(rec.orphans, [], 'the feature worktree is claimed by its parent state');
-
-  // creating-worktree, numbered path: a single sub-change copies the parent title without asking
-  const sub = `worktree/${id}-checkout-flow`;
-  assert.equal(runCli(featureWt, 'parse-branch', '--cwd', featureWt, '--branch', feature).json.kind, 'feature', 'path decision keys off the checked-out branch');
-  assert.equal(runCli(featureWt, 'parse-branch', '--cwd', featureWt, '--branch', sub).json.kind, 'sub');
-  sh(featureWt, 'worktree', 'add', join(wtDir, 'worktree', slug), '-b', sub, feature);
-  const subWt = join(wtDir, 'worktree', slug);
-  const checklistPath = join(featureWt, 'speccode', 'features', slug, 'feature.md');
-  let checklist = readFileSync(checklistPath, 'utf8');
-  const tableHead = '| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|';
-  assert.ok(checklist.includes(tableHead));
-  checklist = checklist.replace(tableHead, `${tableHead}\n| ${slug} | ${sub} | — | in_progress | 待补充 |`);
-  writeFileSync(checklistPath, checklist);
-  sh(featureWt, 'add', 'speccode/features');
-  sh(featureWt, 'commit', '-m', `docs(speccode): checklist ${slug} - start ${slug}`);
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', sub, '--json-stdin', JSON.stringify({
-    branch: sub, type: 'worktree', worktree: subWt, merge_target: feature, status: 'in_progress',
-    created_at: '2026-11-30T03:01:00.000Z', initial_branch: feature,
-  })).code, 0);
-  const lintSub = runCli(repo, 'lint-state', '--cwd', repo).json;
-  const subState = lintSub.states.find((s) => s.branch === sub);
-  assert.ok(subState, 'the sub-change state is readable');
-  assert.deepEqual(subState.warnings, [], 'a worktree-typed state passes the shape lint without warnings');
-  const parent = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', `feature__${slug}.json`), 'utf8'));
-  assert.deepEqual(parent.children, []);
-  parent.children.push({ slug });
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify(parent)).code, 0);
-  // read the state back from disk: the write gate must not have added or kept a worktree field on a parent entity
-  const onDisk = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', `feature__${slug}.json`), 'utf8'));
-  assert.equal('worktree' in onDisk, false, 'the parent entity written to disk must not carry a worktree field');
-
-  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.deepEqual(rec.orphans, []);
-  assert.deepEqual(rec.features.map((f) => f.branch).sort(), [feature, sub].sort());
-  // the sub-change worktree was cut from the feature tip before the row was written, so it
-  // carries the checklist document without the row; the feature branch has the row
-  assert.ok(existsSync(join(subWt, 'speccode', 'features', slug, 'feature.md')), 'the sub-change worktree inherits the checklist document from the feature branch');
-  assert.ok(sh(featureWt, 'show', `${feature}:speccode/features/${slug}/feature.md`).includes(`| ${slug} | ${sub} | — | in_progress |`), 'the checklist row is committed on the feature branch');
-  assert.equal(sh(subWt, 'rev-parse', '--abbrev-ref', 'HEAD'), sub);
-
-  // negative control: drop the parent state and the feature worktree becomes an orphan
-  assert.equal(runCli(repo, 'delete-state', '--cwd', repo, '--branch', feature).code, 0);
-  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.deepEqual(rec.orphans, [featureWt]);
-  for (const w of [subWt, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('legacy path: a legacy integration parent still gets <type>/<slug> sub-branches and a checklist row when a checklist exists', () => {
-  const repo = realpathSync(makeRepo());
-  const wtDir = join(repo, '.speccode', 'worktrees');
-  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
-    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: wtDir,
-  })).code, 0);
-  const parentBranch = 'feature/git-native-flow';
-  assert.equal(runCli(repo, 'parse-branch', '--cwd', repo, '--branch', parentBranch).json.kind, 'legacy');
-  sh(repo, 'checkout', '-q', '-b', parentBranch);
-  commitFile(repo, 'speccode/features/git-native-flow/feature.md', '# feature/git-native-flow — 清单文档\n\n## 子变更状态表\n\n| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|\n', 'checklist');
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', parentBranch, '--json-stdin', JSON.stringify({
-    branch: parentBranch, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
-    created_at: '2026-11-29T10:17:03.515Z', initial_branch: 'master',
-  })).code, 0);
-  // path decision: the checked-out branch is legacy, so the parent comes from state
-  const rec0 = runCli(repo, 'reconcile', '--cwd', repo).json;
-  const parents = rec0.features.filter((f) => f.kind === 'integration' && runCli(repo, 'parse-branch', '--cwd', repo, '--branch', f.branch).json.kind === 'legacy');
-  assert.deepEqual(parents.map((p) => p.branch), [parentBranch]);
-  // and the engine classifies a sub-change branch as kind sub — its routing away from the
-  // legacy path is prose, pinned by the creating-worktree guard above
-  assert.equal(runCli(repo, 'parse-branch', '--cwd', repo, '--branch', 'worktree/a1b2c3d4-cart').json.kind, 'sub');
-
-  const subBranch = 'feature/landing';
-  const subWt = join(wtDir, subBranch);
-  sh(repo, 'worktree', 'add', subWt, '-b', subBranch, parentBranch);
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', subBranch, '--json-stdin', JSON.stringify({
-    branch: subBranch, type: 'feature', worktree: subWt, merge_target: parentBranch, status: 'in_progress',
-    created_at: '2026-11-30T03:02:00.000Z', initial_branch: parentBranch,
-  })).code, 0);
-  const parent = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', 'feature__git-native-flow.json'), 'utf8'));
-  parent.children.push({ slug: 'landing' });
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', parentBranch, '--json-stdin', JSON.stringify(parent)).code, 0);
-  // the legacy write-back first verifies the main checkout is on the parent-entity branch
-  assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), parentBranch, 'the main checkout is on the parent-entity branch');
-  commitFile(repo, 'speccode/features/git-native-flow/feature.md', `# feature/git-native-flow — 清单文档\n\n## 子变更状态表\n\n| 子变更 | 分支 | 依赖 | 状态 | 说明 |\n|---|---|---|---|---|\n| landing | ${subBranch} | — | in_progress | 待补充 |\n`, 'docs(speccode): checklist git-native-flow - start landing');
-
-  const rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.deepEqual(rec.orphans, []);
-  const child = rec.features.find((f) => f.branch === subBranch);
-  assert.equal(child.merge_target, parentBranch);
-  assert.equal(child.type, 'feature', 'the legacy path keeps the legacy type, not worktree');
-  // the row was committed on the parent branch after the worktree was cut: the parent has
-  // it now, and the sub-change worktree sees it on its next sync with the parent
-  assert.ok(sh(repo, 'show', `${parentBranch}:speccode/features/git-native-flow/feature.md`).includes(`| landing | ${subBranch} | — | in_progress |`), 'the checklist row is committed on the parent branch');
-  sh(repo, 'worktree', 'remove', '--force', subWt);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('a relative worktree_dir anchored at the main repo root keeps the worktree inside the managed directory from any cwd', () => {
-  // Regression guard for the anchoring rule: worktree_dir is repo-root-relative by contract,
-  // but `git worktree add` resolves a relative path against the cwd. creating-feature therefore
-  // runs `git -C <主仓根> worktree add …`. This case replays that command from a subdirectory of
-  // the main checkout; the plain form would land under the cwd and be invisible to reconcile.
-  const repo = realpathSync(makeRepo());
-  const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
-  assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
-    version: 3, initialized_at: '2026-11-30T00:00:00.000Z', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
-  })).code, 0);
-  const dir = runCli(repo, 'resolve-worktree-dir', '--cwd', repo).json.dir;
-  assert.equal(dir, '.speccode/worktrees', 'the verb returns the relative value verbatim');
-  const mainRoot = dirname(sh(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
-  assert.equal(mainRoot, repo);
-  const feature = 'feature/a1b2c3d4-checkout-flow';
-  mkdirSync(join(repo, 'sub', 'deeper'), { recursive: true });
-  const cwd = join(repo, 'sub', 'deeper');
-  // the anchored form creating-feature prescribes, run from the subdirectory (sh asserts the exit status)
-  sh(cwd, '-C', mainRoot, 'worktree', 'add', join(dir, feature), '-b', feature, trunk);
-  assert.ok(existsSync(join(repo, '.speccode', 'worktrees', feature, 'README.md')), 'the worktree lives under <main root>/<worktree_dir>');
-  assert.ok(!existsSync(join(cwd, '.speccode')), 'nothing is created under the cwd');
-  // with the parent state registered the worktree is claimed (not an orphan) from either cwd
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
-    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
-    created_at: '2026-11-30T04:00:00.000Z', initial_branch: trunk,
-  })).code, 0);
-  assert.deepEqual(runCli(repo, 'reconcile', '--cwd', repo).json.orphans, [], 'claimed from the main root');
-  assert.deepEqual(runCli(cwd, 'reconcile', '--cwd', cwd).json.orphans, [], 'and from the subdirectory');
-  sh(repo, 'worktree', 'remove', '--force', join(repo, '.speccode', 'worktrees', feature));
-  rmSync(repo, { recursive: true, force: true });
-});
-
 test('the numbered site of creating-worktree keeps the sub-change inside the managed directory from a subdirectory of the feature worktree', () => {
   // Regression guard for creating-worktree's own anchoring. Without -C <主仓根>, run from inside
   // the feature worktree with a relative worktree_dir, the sub-change worktree is nested INSIDE
-  // the feature worktree — outside reconcile's managed root — and nothing turns red.
+  // the feature worktree — outside worktree_dir — and nothing turns red.
   const repo = realpathSync(makeRepo());
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   assert.equal(runCliStdin(repo, 'write-config', '--cwd', repo, '--json-stdin', JSON.stringify({
@@ -1528,7 +793,7 @@ test('finishing-worktree squashes onto the feature branch with a Speccode-Sub tr
   for (const kept of [
     'Speccode-Sub: <当前分支>',                                   // the trailer line, verbatim
     "git -C <落点> log --grep='^Speccode-Sub: <当前分支>$' --format=%h", // landed = trailer on the target; ^…$ anchored (fixed-strings would still be a substring match)
-    'MUST NOT 读写 state 的 `pending_operation`',                  // stateless resume
+    '无挂起状态字段。',                  // stateless resume
     '`--resume` 与不带参数的运行 MUST 走同一张表',
     'MUST NOT 在主仓检出上 `git checkout` 编号 feature 分支',
     '状态改成 `done`',                                            // checklist write-back
@@ -1536,8 +801,6 @@ test('finishing-worktree squashes onto the feature branch with a Speccode-Sub tr
     'MUST NOT 在用户不知情的情况下 stash',
     'git -C <主仓根> worktree add --detach <临时目录> <目标分支>',  // fallback B, anchored
     'merge --ff-only --autostash <落地提交>',
-    "speccode query-pr --cwd . --number <当前分支>",            // resume by head
-    'MUST NOT 写 `pending_operation`',
   ]) assert.ok(md.includes(kept), `finishing-worktree must say: ${kept}`);
   // every worktree removal goes through the main repo root
   assert.equal(countIn(md, 'git -C <主仓根> worktree remove'), 2, 'both worktree removals (sub-change, temp checkout) are anchored at the main repo root');
@@ -1564,75 +827,55 @@ test('finishing-worktree squashes onto the feature branch with a Speccode-Sub tr
   assert.ok(!/Speccode-Sub: <当前分支>\./.test(md), 'the trailer never ends with a period');
   assert.equal(countIn(md, 'MUST NOT 在用户不知情的情况下 stash'), 2, 'the no-stash prohibition appears in the fallback paragraph and in the guardrails');
   // Task 2 review (all plan defects, fixed in the plan): the shell must LEAVE the sub-change worktree
-  // before it is removed (git -C moves git's cwd, not the shell's); the trunk path still passes both
-  // gates and reaches 清理/收尾; resume-by-head precedes PR creation; the temp checkout is a defined,
+  // before it is removed (git -C moves git's cwd, not the shell's); the temp checkout is a defined,
   // state-derivable location; the dirty predicate covers staged and untracked paths; the derivation
-  // rows keep the checklist condition; state → completed happens before the worktree is removed
+  // rows keep the checklist condition. The trunk target is gone (a sub-change only reaches trunk through
+  // its feature's PR): no PR menu, no PR wait and no pr_number in the hook payload remain here
   const cdIdx = md.indexOf('MUST 先 `cd <主仓根>`'), firstRemove = md.indexOf('git -C <主仓根> worktree remove');
   assert.ok(cdIdx !== -1 && cdIdx < firstRemove, 'the shell leaves the sub-change worktree before the first worktree remove');
   assert.ok(!md.includes('cwd 已在子变更 worktree 之外'), 'the false "cwd is already outside the worktree" assertion must not come back');
-  assert.ok(md.indexOf('子分支 state 置 `completed`') < firstRemove, 'the transitional state write happens while the worktree (and its cwd) still exist');
+  assert.ok(!/state 置 `completed`|purge-memory|write-state/.test(md), 'no state write and no memory purge survives in the cleanup');
   for (const kept of [
-    '仍 MUST 经「变更文档检查」与「全量测试门禁」',
-    'MERGED → 「清理」(含过渡期 state 置 `completed`)→「收尾」',
-    '`--resume` 时先按 head 查 PR',
-    'MUST NOT 重复建 PR',
     '`<临时目录>` 为绝对路径:`<worktree_dir>` 相对时是 `<主仓根>/<worktree_dir>/landing-tmp-<子 slug>`,绝对时是 `<worktree_dir>/landing-tmp-<子 slug>`',
     'worktree remove --force <临时目录>`(不在 `git worktree list` 里则跳过',
     'MUST NOT 按前缀批删',
     '不做「跳过 squash 直接快进」的捷径',
     '或旧式的 `<子 slug>`',
-    '`gh pr list --head <当前分支> --state all`',
     '`--resume` 只认**落点上**的 trailer',
     '`git -C <落点> diff --name-only --cached`',
     '`git -C <落点> ls-files --others --exclude-standard`',
     '复测一律重做',
     '清单行未翻成 `done` 之前 MUST NOT 进入「清理」',
     '只在落点检出上补回写',
-    '条目 `kind:"integration"`',
-    '尚未建 PR → 重新呈现三项菜单',
-    '确认已合并 → 「清理」→「收尾」→ 第 8 项',
-    '`fetch & pull` 失败仅警告,不阻断',
-    '跳过 state 置 `completed` 那一步',
+    '推导 `<目标分支>`(不读任何注册表)',
+    '里名字以 `feature/`、`bugfix/`、`refactor/`、`chore/` 之一接 `<父编号>-` 开头的本地分支(不是 `worktree/`):恰一个 → 它就是 `<目标分支>`',
+    '清单「子变更状态表」分支列等于 `<当前分支>` 的那一个',
+    '本命令不建 PR',
+    '→ 文件不存在 → 报错「目标分支 `<目标分支>` 上没有清单 speccode/features/<父 slug>/feature.md」并退出(旧式路径靠清单行定位目标;',
+    '`ok:false`(如 trunk)或其他 `kind` → 同样报错并退出',
+    '`kind` 为 `legacy` 而当前分支上带清单(`speccode/features/<slug>/feature.md` 存在',
+    '「清理」(不落地、不建 PR)',
     // final review: the two main-spec behaviours the rewrite had dropped, and the commit form
     '建议先执行 /speccode:syncing 与 /speccode:archiving',
     '没有 `done`/`cancelled` 之外的行时建议下一步 `/speccode:finishing-feature`',
     '本节凡 `git -C <落点>` 一律是 `git -C <临时目录>`',
     '存在且 `speccode/changes/<slug>/` 不存在 → 通过',
     '存在(不论归档目录是否也在)',
-    '或手工登记 state 后重跑',
+    '清单里没有本子变更的行',
     '并列出每个子变更的状态',
     '落地提交 MUST NOT 带路径限定',
     '`git -C <落点> commit -m "<第一行>" -m "<来源句>" -m "Speccode-Sub: <当前分支>"`',
-    '没有条目 → 报错「子变更分支没有 state 登记,无法确定落点——请经 /speccode:creating-feature 或 /speccode:creating-worktree 创建,或手工登记 state 后重跑」',
-    '第 3 步保留了 worktree(来源不满足)→ 跳过本步',
+    '第 1 步保留了 worktree(来源不满足)→ 跳过本步',
     '兜底时在 `<临时目录>`)上复跑',
-    ',"pr_number":<PR 号>}',
     '冲突 → 停止并解决',
   ]) assert.ok(md.includes(kept), `finishing-worktree must say: ${kept}`);
-  assert.ok(md.indexOf('`--resume` 时先按 head 查 PR') < md.indexOf('pr_tool 建 PR'), 'the trunk resume-by-head rule precedes PR creation');
   assert.ok(!md.includes('跳过 squash 直接快进。'), 'no reuse shortcut for a leftover temp checkout (it would skip the re-test and could fast-forward a stale commit)');
-  // the three-option menu must be presented BEFORE anything is pushed or created, or "保留 worktree" cannot be honoured
-  assert.ok(md.indexOf('先向用户呈现第 5–7 项的三项菜单') !== -1 && md.indexOf('先向用户呈现第 5–7 项的三项菜单') < md.indexOf('同步 base'), 'the menu is presented before the sync/push/PR steps');
-});
-
-test('finishing-worktree keeps purge ahead of worktree remove and drops the pending_operation writes', () => {
-  const md = landingSkill('finishing-worktree');
-  // ordered by the COMMAND, not by the phrase: the purge step's own parenthetical mentions
-  // "worktree remove" in prose, so a phrase-based index would pass with the steps swapped
-  const purgeIdx = md.indexOf('purge-memory'), removeIdx = md.indexOf('git -C <主仓根> worktree remove');
-  assert.ok(purgeIdx !== -1 && removeIdx !== -1 && purgeIdx < removeIdx, 'purge-memory must precede worktree remove');
-  // the retired state write must not come back as an instruction (a prohibition line is fine)
-  const body = proseOf(md);
-  const mentions = body.split('\n').filter((l) => l.includes('pending_operation'));
-  assert.ok(mentions.length >= 1, 'the skill states that pending_operation is not used');
-  for (const line of mentions) assert.ok(/MUST NOT/.test(line), `every mention of pending_operation must be a prohibition, got: ${line.slice(0, 80)}`);
-  // and count occurrences on a text that still contains prohibition lines: a read instruction that
-  // shares a line with a MUST NOT, or opens with a prohibition phrase, must not slip through
-  const whole = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');
-  const occurrences = whole.split('pending_operation').length - 1;
-  const prohibitions = (whole.match(/MUST NOT (?:读写 state 的 |写 )`pending_operation`/g) || []).length;
-  assert.ok(occurrences > 0 && occurrences === prohibitions, `every occurrence of pending_operation must be a prohibition (occurrences ${occurrences}, prohibitions ${prohibitions})`);
+  // no trunk target: nothing here pushes, creates a PR, queries one or carries a pr_number (the lite anchor, stripped
+  // here, still lists query-pr for every skill); onWorktreeFinished is the only hook this command fires
+  const prose = md.replace(/^>.*\n/gm, '');
+  for (const gone of ['trunk 路径', '目标为 trunk', 'query-pr', 'pr_tool', 'pr_number', 'default-branch --cwd', 'onPrOpened']) assert.ok(!prose.includes(gone), `finishing-worktree no longer says: ${gone}`);
+  assert.ok(prose.includes('"command":"finishing-worktree","feature_branch":"<目标分支>","worktree_branch":"<当前分支>"}\' | speccode run-hook --cwd . --event onWorktreeFinished'), 'onWorktreeFinished fires without pr_number');
+  assert.ok(prose.includes('## 清理\n') && prose.includes('## 收尾\n') && !prose.includes('两条路径共用'), 'cleanup and wrap-up are no longer shared between two paths');
 });
 
 test('finishing-feature gates on the checklist plus trailers, archives the checklist, and resumes by head', () => {
@@ -1641,11 +884,10 @@ test('finishing-feature gates on the checklist plus trailers, archives the check
     '每行状态 MUST ∈ {`done`, `cancelled`}',
     "git -C <feature worktree 根> log --grep='^Speccode-Sub: <该行分支列的分支名>$' --format=%h",
     '先经 `/speccode:finishing-worktree --resume` 补齐',
-    '两道门禁都过才放行',
     'speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
     '**绝不叠加第二个日期**',
     'git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 slug>" -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
-    'MUST NOT 读写 state 的 `pending_operation`',
+    '无挂起状态字段:',
     "speccode query-pr --cwd . --number <feature 分支>",
     'MUST NOT 创建 `-complete` 分支',
     'HEAD MUST 已在 trunk',
@@ -1676,7 +918,7 @@ test('finishing-feature gates on the checklist plus trailers, archives the check
   const firstRemove = md.indexOf('git -C <主仓根> worktree remove');
   const cdIdx = md.indexOf('MUST 先 `cd <主仓根>`');
   assert.ok(cdIdx !== -1 && cdIdx < firstRemove, 'the shell leaves the feature worktree before it is removed');
-  for (const step of ['delete-state', 'purge-memory', 'onFeatureFinished']) {
+  for (const step of ['onFeatureFinished']) {
     assert.ok(md.indexOf(step) !== -1 && md.indexOf(step) < firstRemove, `${step} runs while the feature worktree (and its cwd) still exist`);
   }
   for (const kept of [
@@ -1700,7 +942,7 @@ test('finishing-feature gates on the checklist plus trailers, archives the check
     '直接进「收尾」(从第 0 步 `cd <主仓根>` 开始',
     '只核对以 `worktree/<父编号>-` 开头的分支名',
     "log origin/<default-branch>..HEAD --format='%(trailers:key=Speccode-Sub,valueonly)'",
-    '`branch -D` 之前 MUST 先按第 5 步切回 `<default-branch>`',
+    '`branch -D` 之前 MUST 先按第 3 步切回 `<default-branch>`',
     '本节在「推导进度」表落在「清单目录存在(未归档)」且去向为「门禁 → 归档 → 建 PR」的那一行时全部执行',
     '按 head 查不到 PR(`state` 为 `UNKNOWN` 或 `ok:false`)',
     '仅当 `git -C <主仓根> status --porcelain -- speccode/features/<父 slug>` 非空时停止',
@@ -1710,53 +952,54 @@ test('finishing-feature gates on the checklist plus trailers, archives the check
     'cp -R <feature worktree 根>/speccode/features/<父 slug>/. ',
     '| speccode run-hook --cwd . --event onPrOpened',
     '省略时连同前面的逗号一起去掉',
-    '旧式 → `features` 里 `branch` 以 `/<slug>` 结尾的条目',
+    
     'MUST NOT 改变既有检出的 HEAD',
-    '视为收尾进行到一半',
+    
     '提示先经 `/speccode:finishing-worktree` 完成该子变更',
     '清单为空(没有数据行)且 feature 分支上没有本 feature 的 trailer → 放行',
     // re-review: no menu bypass after 保留 worktree; pathspec on the backfill commit; the half-done
     // rerun; the no-checklist legacy feature; origin ref fallback; archive overwrite rule
     '尚未建 PR → 回到「单 PR 流程」开头(重新呈现三项菜单',
     '-m "Speccode-Sub: <分支名>" -- speccode/features/<父 slug>`',
-    '等于当前检出根 `$(git rev-parse --show-toplevel)` 的那一项不算',
+    
     '或查到的 PR 已关闭未合并(`CLOSED`)',
     '清单未归档却有开着的 PR(异常)',
     '清单未归档却有已合并的 PR(异常)',
     'MUST NOT 归档或再建',
     'MUST NOT 自动归档或再建',
     '旧式集成分支无 worktree,跳过 worktree remove;否则',
-    '从第 0 步 `cd <主仓根>` 开始,第 1 步已做过则跳过',
+    
     '清单目录与归档目录都不存在(清单机制之前创建的旧式集成分支)',
     '`MERGED` → 同第 1 行进「收尾」',
     '查不到 → 同第 4 行的三选一',
-    '向用户确认这是收尾进行到一半',
+    
     '补记前 `git -C <feature worktree 根> status --porcelain -- speccode/features/<父 slug>` 非空',
     '不存在时先 `git -C <主仓根> fetch origin <default-branch>`',
     '同名文件以现清单为准',
-    '已在第 4 步切回的只做 `fetch` + `pull`',
+    '已在第 3 步切回的只做 `fetch` + `pull`',
     '清单目录不存在(无清单的旧式集成分支)→ 跳过归档',
+    // remove-state-memory: finishing-worktree no longer builds a PR, so these clauses are the only carriers of the PR deltas
+    '同步 base:`git -C <主仓根> push origin <default-branch>`;non-fast-forward → 中止提示处理分叉',
+    '`speccode repo-merge-config --cwd .`;`squashOnly:false` → 打印警告「建议在仓库设置启用 squash-only 合并」+ 指路,不阻断;',
+    '`pr_tool=none` → 打印等效命令并中止。',
+    '每 30s `speccode query-pr --cwd . --number <PR 号>`,超时 30min',
+    '"feature_branch":"<feature 分支>","pr_number":<PR 号>}' + "'" + ' | speccode run-hook --cwd . --event onPrOpened',
+    '"feature_branch":"<feature 分支>","pr_number":<PR 号>}' + "'" + ' | speccode run-hook --cwd . --event onFeatureFinished',
   ]) assert.ok(md.includes(kept), `finishing-feature must say: ${kept}`);
   assert.ok(md.indexOf('## 推导进度') < md.indexOf('## 门禁'), 'progress is derived before the gates run (the checklist no longer exists after the archive)');
   assert.ok(md.indexOf('先向用户呈现第 5–7 项的三项菜单') < md.indexOf('同步 base'), 'the menu is presented before the sync/push/PR steps');
 });
 
-test('finishing-feature never instructs a pending_operation write or a -complete branch', () => {
+test('finishing-feature never instructs a pending_operation write, a state write or a -complete branch', () => {
   const md = landingSkill('finishing-feature');
-  const body = proseOf(md);
-  const mentions = body.split('\n').filter((l) => l.includes('pending_operation'));
-  assert.ok(mentions.length >= 1, 'the skill states that pending_operation is not used');
-  for (const line of mentions) assert.ok(/MUST NOT/.test(line), `every mention of pending_operation must be a prohibition, got: ${line.slice(0, 80)}`);
-  // and count occurrences on a text that still contains prohibition lines: a read instruction that
-  // shares a line with a MUST NOT, or opens with a prohibition phrase, must not slip through
-  const whole = md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');
-  const occurrences = whole.split('pending_operation').length - 1;
-  const prohibitions = (whole.match(/MUST NOT (?:读写 state 的 |写 )`pending_operation`/g) || []).length;
-  assert.ok(occurrences > 0 && occurrences === prohibitions, `every occurrence of pending_operation must be a prohibition (occurrences ${occurrences}, prohibitions ${prohibitions})`);
+  for (const retired of ['pending_operation', 'write-state', 'delete-state', 'purge-memory', 'reconcile', 'lint-state', 'feature-progress']) {
+    assert.ok(!md.includes(retired), `finishing-feature never mentions ${retired} again`);
+    assert.ok(!landingSkill('finishing-worktree').includes(retired), `finishing-worktree never mentions ${retired} again`);
+  }
   // the two retired operations are named as prohibitions, never as instructions
   assert.ok(md.includes('MUST NOT 创建 `-complete` 分支'), 'no -complete branch is ever created');
   assert.ok(md.includes('MUST NOT 执行 `git rm --cached` 类文档剥离'), 'no document stripping');
-  for (const line of body.split('\n').filter((l) => l.includes('-complete') || l.includes('git rm --cached'))) {
+  for (const line of proseOf(md).split('\n').filter((l) => l.includes('-complete') || l.includes('git rm --cached'))) {
     assert.ok(/MUST NOT/.test(line), `every mention of -complete / git rm --cached must be a prohibition, got: ${line.slice(0, 80)}`);
   }
 });
@@ -1952,7 +1195,7 @@ function testingSkill() {
 }
 
 // the git and engine behaviour the testing command prescribes, modelled on a real repo:
-// main checkout on trunk + a numbered feature worktree (checklist + parent state) + two
+// main checkout on trunk + a numbered feature worktree (checklist only, no registry) + two
 // sub-change worktrees with one commit each; everything lives under the default worktree_dir
 function testingRepo() {
   const repo = realpathSync(makeRepo());
@@ -1975,10 +1218,6 @@ function testingRepo() {
   ].join('\n'));
   sh(featureWt, 'add', 'speccode/features');
   sh(featureWt, 'commit', '-m', `docs(speccode): feature ${slug} - checklist`);
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', feature, '--json-stdin', JSON.stringify({
-    branch: feature, type: 'feature', kind: 'integration', children: [], status: 'in_progress',
-    created_at: '2026-12-01T03:00:00.000Z', initial_branch: trunk,
-  })).code, 0);
   const subs = {};
   for (const [branch, file, content] of [[cart, 'a.txt', 'l1\nl2\nl3\n'], [pay, 'b.txt', 'b\n']]) {
     sh(repo, 'worktree', 'add', join(wtDir, branch), '-b', branch, feature);
@@ -1986,10 +1225,6 @@ function testingRepo() {
     writeFileSync(join(w, file), content);
     sh(w, 'add', file);
     sh(w, 'commit', '-m', `add ${file}`);
-    assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', branch, '--json-stdin', JSON.stringify({
-      branch, type: 'worktree', worktree: w, merge_target: feature, status: 'in_progress',
-      created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
-    })).code, 0);
     subs[branch] = w;
   }
   return { repo, trunk, wtDir, feature, slug, cart, pay, cartWt: subs[cart], payWt: subs[pay], featureWt };
@@ -2009,7 +1244,7 @@ test('testing real-merges in-flight sub-changes into a disposable test branch ba
     'git -C <主仓根> worktree add <测试 worktree> <测试分支>',
     'git -C <测试 worktree> reset --hard <trunk tip>',
     'git -C <测试 worktree> clean -fd',
-    '不带编号、不登记 state',
+    '测试分支不带编号,靠路径识别',
     '状态 ∉ {`done`, `cancelled`}',
     'MUST NOT 用 `--fixed-strings`',
     // spec-level sentences pinned whole (Task 1 review): conflict policy, rebuild prompt, cleanup steps
@@ -2035,7 +1270,7 @@ test('testing real-merges in-flight sub-changes into a disposable test branch ba
     '本节 MUST 在「测试 worktree」与「合入对象」两节之后执行(菜单第 3 项的「先重建」指先于「合入」,不是先于测试 worktree 的创建/复用)',
     'MUST NOT 对不存在的目录执行 `git -C <测试 worktree>`',
     '先 `git -C <主仓根> worktree prune`(目录被手工删掉的条目会残留为 prunable,不该复用)',
-    '(该条目没有 `merge_target` = 直接以 trunk 为目标的子变更 → 报错「该子变更没有 feature,不适用本命令」并退出)',
+    
     '询问是否只测 `<feature 分支>` 现状(发 PR 前的集成测试)',
     // Task 3 re-review: the feature-branch merge step has its own conflict handling (rebuild, not "land a sub-change")
     '报告「`<feature 分支>` 合入测试分支冲突」与文件并停止,建议改选第 3 项',
@@ -2068,9 +1303,9 @@ test('testing real-merges in-flight sub-changes into a disposable test branch ba
     '清单「子变更状态表」里同时满足的行',
     "--grep='^Speccode-Sub: <分支>$' --format=%h` 为空——",
     '没有未合并文件 → 同下(改选第 3 项);',
-    '`orphans` 非空 → 告知用户,不阻断', '`conflicts` 非空 → 报告并退出',
-    '当前检出的分支在返回的 `features` 里的条目 `kind:"integration"` → `<feature 分支>` = 当前分支',
-    '列出候选(`kind:"integration"` 的条目)让用户选',
+    
+    
+    
   ]) assert.ok(md.includes(kept), `testing must say: ${kept}`);
   // order of individually pinned steps (includes-pins are order-blind): the discard prompt precedes the
   // reset it warns about; cleanup runs remove → branch -D → ask remote → prune
@@ -2133,7 +1368,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
     '在 `<写回位置>` 里把每个被合入子变更的行翻成 `testing`',
     '回写前 `git -C <写回位置> status --porcelain -- speccode/features/<父 slug>` 非空 → 报告并请用户先处理',
     '该提交 MUST NOT 写进清单的变更记录',
-    '有条目但不是父实体(在子变更 worktree 里)→ `<feature 分支>` = 该条目的 `merge_target`',
+    
     '按清单行顺序列出,默认全部;用户可指定子集。',
     'MUST NOT 把它当事实来源',
     // the three menu items, whole
@@ -2186,7 +1421,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
   const menu = md.slice(at).split('\n## ')[0];
   assert.equal(menu.split('\n').filter((l) => /^\d+\. /.test(l)).length, 3, 'the menu has exactly three items');
   assert.ok(md.includes('`--clean`:跳过菜单与前置第 2、4、5 步,只执行「清理」后结束'), 'cleanup is reached through --clean only and skips the checklist pre-steps');
-  assert.ok(!/每 30s|query-pr/.test(md), 'testing never polls');
+  assert.ok(!/每 30s|query-pr/.test(proseOf(md)), 'testing never polls (the anchor may name query-pr as unavailable)');
 });
 
 test('testing keeps the shell out of the test worktree, anchors every path, and reads the checklist from the feature branch', () => {
@@ -2198,14 +1433,14 @@ test('testing keeps the shell out of the test worktree, anchors every path, and 
     '其他 speccode 命令 MUST NOT 在测试 worktree 里运行',
     'git -C <主仓根> show <feature 分支>:speccode/features/<父 slug>/feature.md',
     '分支名等于 `<feature 分支>` 的那一行 → `<写回位置>` = 该 worktree 的路径',
-    'speccode reconcile --cwd . --advance-pr', 'speccode resolve-worktree-dir --cwd .',
+    'speccode resolve-worktree-dir --cwd .',
     'speccode default-branch --cwd .', 'speccode read-config --cwd .',
     'MUST NOT 自动删除',
     // the repo-root definition is the engine's (git-common-dir), so it is right from a linked worktree too
     '`$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`',
   ]) assert.ok(body.includes(kept), `testing must say: ${kept}`);
   // the test branch name is never fed to parse-branch (not a numbered name; parse-branch rejects it)
-  assert.ok(!/parse-branch/.test(md), 'testing never depends on parse-branch for the test branch');
+  assert.ok(!/parse-branch/.test(proseOf(md)), 'testing never depends on parse-branch for the test branch (the anchor may name it as unavailable)');
   // every cd in the skill sits inside a subshell — a bare cd would leave the shell in another checkout
   for (const m of body.matchAll(/`(\(?cd [^`\n]*)`/g)) assert.ok(m[1].startsWith('(cd '), `bare cd: ${m[1]}`);
   // testing writes no state and no memory
@@ -2234,10 +1469,10 @@ test('the checklist template pre-seeds the test conventions and the finishing ro
   assert.ok(initList, 'init enumerates the hook events');
   assert.equal(Number(initList[1]), HOOK_EVENTS.length, 'init states the engine event count');
   assert.deepEqual(initList[2].split(' / '), HOOK_EVENTS, 'init lists exactly the engine events, in engine order');
-  // AGENTS.md: the count AND the cross-file invariants of the test-branch loop (reconcile exception, naming, the loop itself)
+  // AGENTS.md: the count AND the cross-file invariants of the test-branch loop (test-worktree exclusion by path, naming, the loop itself)
   const agents = readFileSync(join(__dirname, '..', 'AGENTS.md'), 'utf8');
   assert.ok(agents.includes('23 个 slash 命令') && !agents.includes('22 个 slash 命令'), 'AGENTS.md counts 23 commands');
-  for (const kept of ['**测试分支循环(`testing`,可选)**', '`<worktree_dir>/test/` 下的测试 worktree 除外', 'creating-worktree / finishing-worktree / finishing-feature / testing 等;`status` 例外', 'MUST NOT squash,反复 squash 会 add/add 冲突', '清单行合入即翻 `testing`、落地才翻 `done`']) {
+  for (const kept of ['**测试分支循环(`testing`,可选)**', '`<worktree_dir>/test/` 下的测试 worktree 除外', '- **无注册表,全部派生**', 'MUST NOT squash,反复 squash 会 add/add 冲突', '清单行合入即翻 `testing`、落地才翻 `done`']) {
     assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
   }
   const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
@@ -2289,10 +1524,6 @@ test('the test-branch loop in a real repo: real merges keep history, a re-merge 
   writeFileSync(join(giftWt, 'a.txt'), 'totally different\n');
   sh(giftWt, 'add', 'a.txt');
   sh(giftWt, 'commit', '-m', 'gift: conflicting a');
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', gift, '--json-stdin', JSON.stringify({
-    branch: gift, type: 'worktree', worktree: giftWt, merge_target: feature, status: 'in_progress',
-    created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
-  })).code, 0);
   const tipBefore = sh(testWt, 'rev-parse', 'HEAD');
   assert.notEqual(run(testWt, 'merge', '--no-ff', '--no-edit', gift).status, 0);
   assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), 'a.txt');
@@ -2322,10 +1553,6 @@ test('the test-branch loop in a real repo: real merges keep history, a re-merge 
   writeFileSync(join(giftBWt, 'b.txt'), 'gift b\n');
   sh(giftBWt, 'add', 'b.txt');
   sh(giftBWt, 'commit', '-m', 'gift-b: conflicting b');
-  assert.equal(runCliStdin(repo, 'write-state', '--cwd', repo, '--branch', giftB, '--json-stdin', JSON.stringify({
-    branch: giftB, type: 'worktree', worktree: giftBWt, merge_target: feature, status: 'in_progress',
-    created_at: '2026-12-01T03:00:00.000Z', initial_branch: feature,
-  })).code, 0);
   // it lands cleanly (the feature branch has no pay yet)
   sh(featureWt, 'merge', '--squash', giftB);
   sh(featureWt, 'commit', '-m', `feat: gift b (${giftB})\n\nSub-change of ${feature}, squashed from ${giftB}.\n\nSpeccode-Sub: ${giftB}`);
@@ -2346,14 +1573,17 @@ test('the test-branch loop in a real repo: real merges keep history, a re-merge 
   assert.notEqual(run(testWt, 'merge', '--no-ff', '--no-edit', pay).status, 0);
   assert.equal(sh(testWt, 'diff', '--name-only', '--diff-filter=U'), 'b.txt');
   assert.equal(run(testWt, 'merge', '--abort').status, 0);
-  // reconcile must not report the unregistered test worktree, while a stray sibling still is an orphan
-  let rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.deepEqual(rec.orphans, [], 'the test worktree is recognised by path, not reported as an orphan');
+  // the test worktree is recognised by path alone (no registry): reset's in-flight check and status's overview skip it
   const stray = join(wtDir, 'stray');
   sh(repo, 'worktree', 'add', stray, '-b', 'feature/stray', trunk);
-  rec = runCli(repo, 'reconcile', '--cwd', repo).json;
-  assert.equal(rec.orphans.length, 1, `only the stray worktree is an orphan, got ${JSON.stringify(rec.orphans)}`);
-  assert.ok(rec.orphans[0].includes('stray'));
+  const listedNow = sh(repo, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9));
+  const testPath0 = realpathSync(join(wtDir, 'test'));
+  const inFlight = listedNow.filter((w) => realpathSync(w).startsWith(realpathSync(wtDir) + sep) && realpathSync(w) !== testPath0 && !realpathSync(w).startsWith(testPath0 + sep));
+  const flight = inFlight.map((w) => realpathSync(w));
+  assert.ok(flight.includes(realpathSync(stray)) && flight.includes(realpathSync(featureWt)), 'the feature worktree and the stray one count as in flight');
+  const testPath = realpathSync(join(wtDir, 'test'));
+  assert.ok(!flight.some((w) => w === testPath || w.startsWith(testPath + sep)), 'the test worktree is excluded by path');
+  assert.ok(flight.every((w) => w.startsWith(realpathSync(wtDir) + sep)), 'everything counted lies under worktree_dir');
   // clean: the worktree and the branch are gone
   sh(repo, 'worktree', 'remove', '--force', stray);
   sh(repo, 'branch', '-D', 'feature/stray');
@@ -2415,16 +1645,16 @@ test('status is a read-only, location-aware report derived from git and the chec
     '已归档的 feature 因分支上不再有清单而不在列,MUST NOT 列出',
     "git -C <主仓根> log <feature 分支> --grep='^Speccode-Sub: <分支>$' --format=%h", 'MUST NOT 用 `--fixed-strings`',
     '与 finishing-feature 门禁同一套判定,本命令只报告、不阻止',
-    '**位置判定**(按清单推导,不依赖 state)',
-    '成功 → **feature 内**(编号 feature 与旧式集成分支同一规则)', '清单分支列含 `<当前分支>` → **子变更内**', '否则 → **总览**',
+    '**位置判定**(按清单推导)',
+    '清单分支列含 `<当前分支>` → **子变更内**', '成功 → **feature 内**(编号 feature 与旧式集成分支同一规则;单子变更的 worktree 虽带着父清单的副本,已先被上一条判为子变更内)', '否则 → **总览**', 'MUST NOT 算作在飞 feature',
     '说明「这是测试 worktree,可丢弃」,按**总览**显示',
     '经 `/speccode:creating-worktree` 开工', '可选 `/speccode:testing`,再 `/speccode:finishing-worktree`',
     '先经 `/speccode:finishing-worktree --resume` 补齐', '发 PR 前全表必须清零(`finishing-feature`)',
     'git -C <主仓根> worktree list --porcelain', 'git -C <主仓根> branch --merged <测试分支>',
     '全部 `done` / `cancelled` 且无待确认 → `/speccode:finishing-feature`',
     '「当前没有在飞的 feature」', '「未登记的 worktree」',
-    '标注「过渡期(state 仍在)」,置于派生报告之后', '以派生报告为准并提示',
-    '`speccode reconcile --cwd . --advance-pr`', '`speccode lint-state --cwd .`', '`speccode list-memory --cwd .`',
+    
+    
     '待确认条目的归属只看括号标签',
     // what the report must contain (scenario THENs), not only the commands it runs
     '4. **在飞 feature**(总览与位置判定共用):', '(`<slug>` = 分支名 `/` 之后的部分;`test/<default-branch>` 不算)',
@@ -2437,23 +1667,23 @@ test('status is a read-only, location-aware report derived from git and the chec
     '各状态的行数与行,`done` / 总行数', '**待确认条目**:全部,逐条标注归属(括号标签 / feature 级)',
     '清单行不是 `done` / `cancelled` 而没有 worktree 的 → 标「无 worktree」', '与清单分支列的交集 = 已包含的子变更',
     '分支名、`done` / 总行数、待确认数、检出情况(', '其下缩进列出属于它的子变更 worktree', '然后一行测试分支(存在与否',
-    '报告 `orphans` / `conflicts`(若有),提示如何处理', '一行提示可经 purge-memory 清理',
-    'lite 模式(无引擎)下本命令照常运行——派生报告是纯 git,只是跳过「过渡期块」', '多于一个 → 全部列出并请用户选',
+    
+    'lite 模式(无引擎)下本命令照常运行,输出与完整模式相同——派生报告是纯 git 与清单', '多于一个 → 全部列出并请用户选',
     '6. **下一步**(按顺序取第一条命中的):有待确认条目 → 先确认或驳回;有 `planned` 行 → 下一个子变更经 `/speccode:creating-worktree`;', '(按顺序取第一条命中的)', '分支列有分支名而 `git -C <主仓根> rev-parse --verify --quiet <分支>` 失败 = 已被丢弃:要放弃就按清单「约定」改行 `cancelled` 并写带标签的记录条目,要继续就经 `/speccode:creating-worktree` 重开',
     '失败 → 「无」;存在 → ', '(有待确认条目先确认或驳回)', '已归档未落地(非 `testing` 行)→ 可选 `/speccode:testing`',
     '里路径在 `<worktree_dir>` 下、却不属于任何在飞 feature 的 worktree → 单独一行「未登记的 worktree」提示。', ',其 `/` 之后的部分记作 `<当前 slug>`',
     '(旧式集成分支把 `<feature 分支>` 换成 `origin/<default-branch>..<feature 分支>`,没有远端引用时 `<default-branch>..<feature 分支>`)', '(三处共用;清单不存在 → 相应段落标「无清单」;', '`origin/<default-branch>` 不存在时改用本地 `<default-branch>`,两者都没有则一致性一项标「无法核对范围」(只读命令不 fetch)',
-    '非空 → 报告一行,不阻断。', '- 只读:MUST NOT 调用任何写 verb(过渡期的对账 `--advance-pr` 自愈除外),MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。',
-    '只读——除过渡期的对账自愈外无副作用:',
+    '- 只读:MUST NOT 调用任何写 verb,MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。',
+    '只读,无副作用:',
     // Task 3 review: exclusions, the lite declaration, the read-only reverse check, one-sentence disambiguations,
     // grouping by the checklist's branch column, labels, next steps — each pin kills a mutant that survived before
-    '`<worktree_dir>/test/` 的测试 worktree 与在飞 feature 自己的 worktree 不算未登记', '(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径,比较前两边取 realpath)', '并声明「lite 模式:未做对账与状态推进」',
+    '`<worktree_dir>/test/` 的测试 worktree 与在飞 feature 自己的 worktree 不算未登记', '(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径,比较前两边取 realpath)', 
     '派生报告末尾一行 config 摘要:`trunk / pr_tool`(lite 也打印)', '`--merged` 只列 tip 已在测试分支里的分支——合入后又有新提交的子变更分支不在列表里',
     '`<父编号>` = `<父 slug>` 开头的 8 位十六进制', '分支列 `—` 的行标「尚未开工」', '(两者都没有 → 标「无变更文档」)', '某段缺失 → 该段按空处理并提示「清单缺该段」',
     '不含表头与分隔行', '(`testing` 行且分支仍在 → 测试通过后 `/speccode:finishing-worktree`,或重跑 `/speccode:testing`;', '分支列为 `—` 的行视为无 trailer',
-    '对账返回的 `features` 里按 `branch` 对应清单分支列的条目的 `status`',
+    
     '(分支名在该 feature 清单分支列里的)', '里分支名等于清单分支列的那些,各自路径', '`git -C <主仓根> branch --merged <测试分支>` 与各在飞 feature 清单分支列的交集',
-    '存在则列出它已包含的在飞子变更分支', '没有 → 「未检出」', '`<default-branch>` 按锚点段降级', ',没有标签 = feature 级——',
+    '存在则列出它已包含的在飞子变更分支', '没有 → 「未检出」', '`<default-branch>` 与 `<worktree_dir>` 按锚点段降级', ',没有标签 = feature 级——',
     '`<子 slug>`(编号路径 = `<父编号>-<子标题>`,旧式 = `<当前 slug>`)', '每个 `done` 行是否有 trailer', '每个在飞 feature(第 4 步)一行', '5. **落地判定**:',
     '(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<slug>`;`<父编号>` = `<父 slug>` 开头的 8 位十六进制)', '有未落地行 → 推进其文档链、`/speccode:testing`、`/speccode:finishing-worktree`(',
     '`testing` → 测试分支里,通过后 `/speccode:finishing-worktree`;',
@@ -2464,11 +1694,10 @@ test('status is a read-only, location-aware report derived from git and the chec
   // read-only: (a) the only blockquote is the 10-line anchor, so stripping `>` lines strips exactly the anchor;
   // (b) an ALLOW-LIST of the verbs status invokes — a deny-list by name needs the `speccode ` prefix and lets
   //     the previous text's own phrase ("经一次纠正性 write-state 修复") and write-config through
-  assert.equal((md.match(/^>.*\n/gm) || []).length, 10, 'the only blockquote is the anchor');
+  assert.equal((md.match(/^>.*\n/gm) || []).length, 9, 'the only blockquote is the anchor');
   const invoked = [...new Set([...body.matchAll(/speccode ([a-z-]+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(invoked, ['default-branch', 'lint-state', 'list-memory', 'read-config', 'reconcile', 'resolve-worktree-dir'], 'status invokes only read verbs (plus reconcile --advance-pr)');
+  assert.deepEqual(invoked, ['default-branch', 'read-config', 'resolve-worktree-dir'], 'status invokes only read verbs');
   assert.ok(!/write-state|write-memory|write-config|backup-config|delete-state|rename-memory/.test(body), 'no write verb is named at all');
-  assert.equal(countIn(body, 'purge-memory'), 1, 'purge-memory appears only as the clean-up hint');
   assert.ok(!/pending_operation/.test(body), 'status no longer renders pending_operation');
   assert.ok(!/feature-progress/.test(body), 'status derives progress from the checklist, not from feature-progress');
   assert.ok(!/--squash/.test(md), 'status never squashes');
@@ -2483,16 +1712,17 @@ test('status is a read-only, location-aware report derived from git and the chec
   }
   // the three locations come in a fixed order and the transitional block sits after all of them
   const at = (heading) => { const i = md.indexOf(heading); assert.ok(i !== -1, `section present: ${heading}`); return i; };
-  const order = ['## 前置', '## 子变更内', '## feature 内', '## 总览', '## 过渡期块', '## 护栏'].map(at);
-  assert.ok(order.every((v, k) => k === 0 || v > order[k - 1]), 'sections run 前置 → 子变更内 → feature 内 → 总览 → 过渡期块 → 护栏');
-  assert.ok(md.slice(at('## 过渡期块'), at('## 护栏')).includes('lite 模式跳过'), 'the transitional block is skipped in lite mode');
-  const trans = md.slice(at('## 过渡期块'), at('## 护栏'));
-  assert.ok(!/lite 模式下本块/.test(trans), 'the transitional block never runs in lite mode');
-  assert.ok(!trans.includes('config 摘要'), 'the config summary is not a state line — printed in every mode, outside the transitional block');
+  const order = ['## 前置', '## 子变更内', '## feature 内', '## 总览', '## 护栏'].map(at);
+  assert.ok(order.every((v, k) => k === 0 || v > order[k - 1]), 'sections run 前置 → 子变更内 → feature 内 → 总览 → 护栏');
+  assert.ok(!md.includes('## 过渡期块') && !md.includes('过渡期'), 'the transitional block is gone');
   // 前置 steps run in a fixed order
   const pre = md.slice(at('## 前置'), at('## 子变更内'));
   const po = ['0. **lite 门**', '1. `speccode read-config', '2. 取主仓根与分支', '3. **清单解析**', '4. **在飞 feature**', '5. **落地判定**', '6. **位置判定**'].map((x) => pre.indexOf(x));
   assert.ok(po.every((i) => i !== -1) && po.every((v, k) => k === 0 || v > po[k - 1]), '前置 runs lite 门 → read-config → roots → parse → in-flight → landed → position');
+  // the branch column is consulted before the checklist path: a single sub-change carries the parent's title and holds a
+  // copy of the parent checklist at its own slug path
+  const colIdx = md.indexOf('清单分支列含 `<当前分支>` → **子变更内**'), ownIdx = md.indexOf('成功 → **feature 内**');
+  assert.ok(colIdx !== -1 && ownIdx !== -1 && colIdx < ownIdx, 'position consults the branch column before the checklist path');
   // the feature 内 report items run in a fixed order
   const fin = md.slice(at('## feature 内'), at('## 总览'));
   const fo = ['1. **进度**', '2. **一致性**', '3. **待确认条目**', '4. **在飞的子变更 worktree**', '5. **测试分支**', '6. **下一步**'].map((x) => fin.indexOf(x));
@@ -2502,7 +1732,7 @@ test('status is a read-only, location-aware report derived from git and the chec
 test('the confirmation gates read the checklist on the feature branch and block on pending entries', () => {
   const skillsDir = join(__dirname, '..', 'skills');
   const fw = readFileSync(join(skillsDir, 'finishing-worktree', 'SKILL.md'), 'utf8');
-  const gate = fw.indexOf('## 确认门禁(落地前,两条路径共用)');
+  const gate = fw.indexOf('## 确认门禁(落地前)');
   assert.ok(gate !== -1, 'finishing-worktree has a confirmation gate section');
   assert.ok(fw.indexOf('## 推导进度') < gate && gate < fw.indexOf('## 变更文档检查'), 'the gate runs after progress is derived and before any landing step');
   assert.equal(countIn(fw, '## 确认门禁'), 1, 'exactly one confirmation gate section');
@@ -2514,11 +1744,10 @@ test('the confirmation gates read the checklist on the feature branch and block 
     '无标签的待确认条目不拦落地,只在报告里提示「feature 级待确认 N 条,发 PR 前须清零」', '括号里不是本子变更 slug 的条目(其他子变更的标签或无法归属)同样不拦落地,另计「其他子变更待确认 M 条」', '每次运行重新读取(无状态)',
     // final review B (landing-era clauses restated by the deltas)
     '该提交 MUST NOT 写进清单的变更记录。', '→ 用户逐字输入 `discard` → 「清理」', '失败 → 展示摘要并停止,不进入落地。', '用户确认才继续,警告不硬阻断', '失败 → 停止,保留现场',
-    '7. **保留 worktree**:不合并不清理,state 不动,清单行不动(`testing` 行不翻回、不翻 `done`)', '回写已做,清理未做 | 复测 → 清理 → 收尾 |', 'MUST NOT 创建提交或改动任何文件', '展示分支名、完整 commit 列表、worktree 路径 → 用户逐字输入 `discard`',
+    '回写已做,清理未做 | 复测 → 清理 → 收尾 |', 'MUST NOT 创建提交或改动任何文件', '展示分支名、完整 commit 列表、worktree 路径 → 用户逐字输入 `discard`',
     '| 无 trailer,子变更分支存在 | 尚未落地 | 确认门禁 → 变更文档检查 → 测试门禁 → squash → … |',
-    '**先经「确认门禁」,仍 MUST 经「变更文档检查」与「全量测试门禁」**',
     '- 确认门禁只读:MUST NOT 自动改清单,归属只看括号标签。',
-    '→ 文件不存在(没有清单的旧式 feature,或目标为 trunk)→ 跳过本节;否则只取「变更记录」段里以 `- [ ]` 开头的行',
+    '→ 文件不存在 → 报错「目标分支 `<目标分支>` 上没有清单 speccode/features/<父 slug>/feature.md」并退出(旧式路径靠清单行定位目标;两条路径的回写都要把它的行翻成 `done`——清单行未翻成 `done` 之前 MUST NOT 进入「清理」);否则只取「变更记录」段里以 `- [ ]` 开头的行',
     '(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<子 slug>`)',
     '丢弃不翻清单行;要取消该子变更,再按清单「约定」在 feature 分支上把行改成 `cancelled` 并写一条带标签的变更记录条目(同一提交,路径限定)。',
   ]) assert.ok(fw.includes(kept), `finishing-worktree must say: ${kept}`);
@@ -2527,21 +1756,21 @@ test('the confirmation gates read the checklist on the feature branch and block 
   for (const kept of [
     '2. **待确认门禁**:读同一清单的「变更记录」段:任何以 `- [ ]` 开头的条目(有无归属标签都算)非空 → 阻止,逐条列出并标注归属(括号标签里的子变更;无标签 = feature 级)',
     '提示「先在 feature 分支上确认(改 `- [x]`)或驳回(改 `- [x]` 并以「已驳回:」开头),路径限定提交后重跑」。MUST NOT 自动改清单。', '补齐」。MUST NOT 自动改清单。',
-    '落在「无清单」那一行时只执行第 4 条',
+    '落在「无清单」那一行时跳过本节',
     '读清单前先按护栏确认检出无未提交改动(编号 feature:整个 worktree;旧式:`speccode/features/<父 slug>` 下),有 → 报告并停止', '各条逐项检查,汇总全部未过项后一次列出并退出(第 3 条的补记例外照该条:列出后经用户确认再补记、重跑)',
-    '残留 worktree → 提示先清理', '任一 `pending` / `in_progress` / `pr_open` → 阻止并列出', '有 trailer 而清单行不是 `done` → 同样阻止并列出', '清单说 `done` 而无 trailer → 阻止,逐行列出',
-    '里每个分支名都 MUST 对应一个 `done` 行', '(有 slug 无子 state = `pending`)',
-    '- MUST NOT 在清单门禁、待确认门禁或 state 门禁未过时归档或建 PR。',
+    '有 trailer 而清单行不是 `done` → 同样阻止并列出', '清单说 `done` 而无 trailer → 阻止,逐行列出',
+    '里每个分支名都 MUST 对应一个 `done` 行', 
+    '- MUST NOT 在清单门禁、待确认门禁或不一致门禁未过时归档或建 PR。',
   ]) assert.ok(ff.includes(kept), `finishing-feature must say: ${kept}`);
-  const items = ['1. **清单门禁**', '2. **待确认门禁**', '3. **不一致即阻止**', '4. **过渡期 state 门禁**'].map((s) => ff.indexOf(s));
-  assert.ok(items.every((i) => i !== -1) && items.every((v, k) => k === 0 || v > items[k - 1]), 'the gate items run 清单门禁 → 待确认门禁 → 不一致即阻止 → state 门禁');
-  assert.ok(!ff.includes('2. **不一致即阻止**') && !ff.includes('3. **过渡期 state 门禁**'), 'the old numbering is gone');
+  const items = ['1. **清单门禁**', '2. **待确认门禁**', '3. **不一致即阻止**'].map((s) => ff.indexOf(s));
+  assert.ok(items.every((i) => i !== -1) && items.every((v, k) => k === 0 || v > items[k - 1]), 'the gate items run 清单门禁 → 待确认门禁 → 不一致即阻止;the transitional state gate is gone');
+  assert.ok(!ff.includes('2. **不一致即阻止**') && !ff.includes('过渡期 state 门禁'), 'the old numbering and the transitional state gate are gone');
   // every numbered cross-reference points at the item it names: the renumbering moved 不一致即阻止 to 3 and the state gate to 4
-  for (const kept of ['(有 trailer 而表为空按第 3 条反向检查阻止)', '只跑「门禁」第 4 条(过渡期 state 门禁)']) {
+  for (const kept of ['(有 trailer 而表为空按第 3 条反向检查阻止)']) {
     assert.ok(ff.includes(kept), `finishing-feature cross-reference must say: ${kept}`);
   }
-  for (const stale of ['按第 2 条反向检查', '只跑「门禁」第 3 条', '只执行第 3 条']) assert.ok(!ff.includes(stale), `stale gate-item number is gone: ${stale}`);
-  assert.ok(ff.includes('两道门禁都过才放行'), 'the checklist side and the state side both have to pass');
+  for (const stale of ['按第 2 条反向检查', '只跑「门禁」第 3 条', '只执行第 3 条', '只跑「门禁」第 4 条', '只执行第 4 条']) assert.ok(!ff.includes(stale), `stale gate-item number is gone: ${stale}`);
+  assert.ok(!ff.includes('过渡期') && !ff.includes('父实体'), 'no transitional branch survives in the gate');
   const tpl = readFileSync(join(skillsDir, 'creating-feature', 'feature-template.md'), 'utf8');
   assert.equal(tpl.split('\n').filter((l) => l.startsWith('## ')).length, 5, 'the template keeps its five sections');
   for (const kept of [
@@ -2564,17 +1793,17 @@ test('docs describe change records, confirmation gates and the new status', () =
   const agents = readFileSync(join(__dirname, '..', 'AGENTS.md'), 'utf8');
   for (const kept of ['**变更记录与 status 只读派生**', '`- [ ] (<子 slug>) <YYYY-MM-DD> …`', '两者 MUST NOT 自动改清单', '按位置自适应(子变更内 / feature 内 / 总览)',
     '`finishing-worktree` 落地前拦本子变更的待确认条目,`finishing-feature` 拦全表', '无标签 = feature 级(只拦 `finishing-feature` 的 PR)',
-    '当前分支上有清单 → feature 内;被在飞 feature 的清单分支列收录 → 子变更内;否则总览', '并以「已驳回:」开头且保留', ',只读;过渡期的 state 行', 'lite 模式跳过',
-    '确认与驳回都只在 feature 分支上改(路径限定提交)', '`status` 例外:派生报告之后才在「过渡期块」里对账,lite 模式不对账',
+    '先看当前分支是否被在飞 feature 的清单分支列收录 → 子变更内,再看当前分支是否带清单 → feature 内', '并以「已驳回:」开头且保留', ',只读,lite 模式下照常运行(派生报告是纯 git 与清单)',
+    '确认与驳回都只在 feature 分支上改(路径限定提交)', 'worktree_dir 下不属于任何在飞清单的 worktree 由 `/speccode:status` 总览列为「未登记的 worktree」',
     // final review A (stale siblings) + B (polarity)
-    '`/speccode:status` 不再从 children / state 渲染,改按清单与 trailer 派生', '且「变更记录」无待确认条目(过渡期同时看父实体 children 全 completed)',
+    '`/speccode:status` 从清单与 trailer 派生进度', '且「变更记录」无待确认条目,先归档清单',
     '清单行状态词表 `planned | in_progress | testing | done | cancelled`', '数据全部来自 git 与清单文档,位置判定也按清单(',
     '`finishing-worktree` 经 `git show` 读 feature 分支上的清单,`finishing-feature` 在 feature 的检出里读']) {
     assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
   }
   const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
   for (const kept of ['**BREAKING** `/speccode:status` 输出改版', '变更记录条目规则与两道确认门禁', '不再按 state 渲染分支列表与 `pending_operation`', '两者都不自动改清单',
-    '升级路径:依赖旧输出格式的脚本改为读清单文档', '按剩余 `planned` 行分别引导', 'lite 模式跳过',
+    '升级路径:依赖旧输出格式的脚本改为读清单文档', '按剩余 `planned` 行分别引导',
     '两者都只在 feature 分支上以路径限定提交改', '先经丢弃路径清理,再改行 `cancelled` + 带标签的记录(同一提交,路径限定;已落地的行不能取消)',
     '驳回改 `- [x]` 并以「已驳回:」开头且保留', '无标签 = feature 级;确认改', 'config 摘要仍在(派生报告末尾,lite 也打印)']) {
     assert.ok(changelog.includes(kept), `CHANGELOG must say: ${kept}`);
@@ -2723,5 +1952,55 @@ test('in-flight features are the local branches that carry a checklist, wherever
   assert.deepEqual(checkedOut.filter((b) => a.rows.some((r) => r.branch === b)), [cart]);
   for (const d of [aDir, cartDir, bDir, dDir]) sh(repo, 'worktree', 'remove', '--force', d);
   for (const b of [cart, A, B, C, D]) sh(repo, 'branch', '-D', b);
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('detect-remote without origin: ok, empty url, guess none, not installed', () => {
+  const repo = makeRepo();
+  const { code, json } = runCli(repo, 'detect-remote', '--cwd', repo);
+  assert.equal(code, 0);
+  assert.deepEqual(json, { ok: true, remote: 'origin', url: '', prToolGuess: 'none', installed: false });
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('detect-remote with a github origin and gh on PATH: guess gh, installed true', () => {
+  const repo = makeRepo();
+  spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git'], { cwd: repo });
+  const bin = mkdtempSync(join(tmpdir(), 'fakebin-'));
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const r = spawnSync('node', [BIN, 'detect-remote', '--cwd', repo],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.deepEqual(JSON.parse(r.stdout.trim()),
+    { ok: true, remote: 'origin', url: 'https://github.com/acme/widgets.git', prToolGuess: 'gh', installed: true });
+  rmSync(bin, { recursive: true, force: true });
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('repo-merge-config with pr_tool none: config null, squashOnly false, exit 0', () => {
+  const repo = makeRepo();
+  mkdirSync(join(repo, '.speccode'));
+  writeFileSync(join(repo, '.speccode', 'config.json'), JSON.stringify({ version: 3, pr_tool: 'none' }));
+  const { code, json } = runCli(repo, 'repo-merge-config', '--cwd', repo);
+  assert.equal(code, 0);
+  assert.deepEqual(json, { ok: true, config: null, squashOnly: false });
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('backup-config verb: null without a config, the .bak path with one', () => {
+  const repo = makeRepo();
+  assert.deepEqual(runCli(repo, 'backup-config', '--cwd', repo).json, { ok: true, path: null });
+  mkdirSync(join(repo, '.speccode'));
+  writeFileSync(join(repo, '.speccode', 'config.json'), '{}');
+  const { json } = runCli(repo, 'backup-config', '--cwd', repo);
+  assert.match(json.path, /config\.json\.bak\.\d{4}-\d{2}-\d{2}T/);
+  assert.ok(existsSync(json.path));
+  rmSync(repo, { recursive: true, force: true });
+});
+
+test('query-pr refuses a bare --number instead of querying a PR called "true"', () => {
+  const repo = makeRepo();
+  const { code, json } = runCli(repo, 'query-pr', '--cwd', repo, '--number');
+  assert.equal(code, 1);
+  assert.deepEqual(json, { ok: false, error: 'query-pr requires --number <N>' });
   rmSync(repo, { recursive: true, force: true });
 });

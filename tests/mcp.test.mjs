@@ -57,12 +57,12 @@ test('tools/list mirrors the verb table minus the exclusion list', () => {
   assert.deepEqual(listTools(), r.result.tools);
 });
 
-test('tools/call runs the verb with defaults: cwd fallback, json-stdin for payload verbs, schema defaults', () => {
+test('tools/call runs the verb with defaults: cwd fallback and json-stdin for payload verbs', () => {
   const s = mk();
-  const r = s.handleMessage(req(3, 'tools/call', { name: 'write-state', arguments: { branch: 'feature/x', payload: { a: 1 } } }));
+  const r = s.handleMessage(req(3, 'tools/call', { name: 'write-config', arguments: { payload: { a: 1 } } }));
   assert.equal(r.result.isError, false);
   const got = r.result.structuredContent;
-  assert.equal(got.verb, 'write-state');
+  assert.equal(got.verb, 'write-config');
   assert.equal(got.flags.cwd, '/tmp/default-cwd');
   assert.equal(got.flags['json-stdin'], true);
   assert.deepEqual(got.flags.payload, { a: 1 });
@@ -79,7 +79,7 @@ test('tools/call runs the verb with defaults: cwd fallback, json-stdin for paylo
     assert.equal(rc.result.structuredContent.flags.cwd, '/tmp/default-cwd');
   }
 
-  const rn = s.handleMessage(req(5, 'tools/call', { name: 'rename-memory', arguments: { branch: '_exploring/t', to: 'feature/t' } }));
+  const rn = s.handleMessage(req(5, 'tools/call', { name: 'write-config', arguments: { payload: {} } }));
   assert.deepEqual(rn.result.structuredContent.flags.payload, {});
   assert.equal(rn.result.structuredContent.flags['json-stdin'], true);
 });
@@ -153,47 +153,37 @@ function cli(repo, verb, extra = [], input) {
   return JSON.parse(r.stdout.trim());
 }
 
-test('e2e: initialize → write-config → list → write-state → reconcile → read-config parity → contract-version', async () => {
+test('e2e: initialize → write-config → list → read-config parity → contract-version', async (t) => {
   const repo = makeRepo();
   const cfg = {
-    version: 3, initialized_at: '2026-01-01T00:00:00.000Z', trunk: 'master', remote: 'origin',
-    pr_tool: 'none', worktree_dir: '.speccode/worktrees',
+    version: 3, initialized_at: '2026-01-01T00:00:00.000Z', pr_tool: 'none', worktree_dir: '.speccode/worktrees',
   };
-  const state = {
-    branch: 'feature/x', type: 'feature', worktree: null, merge_target: 'master',
-    status: 'in_progress', created_at: '2026-01-01T00:00:00.000Z', initial_branch: 'master',
-  };
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
   const { code, lines, parsed, stderr } = await rpcSession(repo, [
     { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } },
     { jsonrpc: '2.0', method: 'notifications/initialized' },
     { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write-config', arguments: { payload: cfg } } },
     { jsonrpc: '2.0', id: 2, method: 'tools/list' },
-    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'write-state', arguments: { branch: 'feature/x', payload: state } } },
-    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'reconcile', arguments: {} } },
     { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'read-config', arguments: {} } },
     { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'contract-version', arguments: {} } },
   ]);
   assert.equal(code, 0);
   assert.equal(stderr, '');
-  assert.equal(lines.length, 7, 'the notification produces no line');
+  assert.equal(lines.length, 5, 'the notification produces no line');
   const byId = Object.fromEntries(parsed.map((p) => [p.id, p]));
   assert.equal(byId[1].result.protocolVersion, '2025-06-18');
   // write-config over MCP lands the same bytes the CLI stdin path would.
   assert.equal(byId[7].result.isError, false);
   assert.deepEqual(JSON.parse(readFileSync(join(repo, '.speccode', 'config.json'), 'utf8')), cfg);
   assert.deepEqual(cli(repo, 'read-config').config, cfg);
-  assert.ok(byId[2].result.tools.some((t) => t.name === 'reconcile'));
-  assert.equal(byId[3].result.isError, false);
-  const onDisk = JSON.parse(readFileSync(join(repo, '.speccode', 'state', 'branches', 'feature__x.json'), 'utf8'));
-  assert.deepEqual(onDisk, state);
-  assert.ok(byId[4].result.structuredContent.features.some((f) => f.branch === 'feature/x'));
+  assert.ok(byId[2].result.tools.some((t) => t.name === 'read-config'));
+  assert.ok(!byId[2].result.tools.some((t) => ['reconcile', 'write-state', 'read-memory'].includes(t.name)), 'the state and memory tools are gone');
   assert.deepEqual(byId[5].result.structuredContent, cli(repo, 'read-config'));
   const cv = cli(repo, 'contract-version');
   assert.deepEqual(byId[6].result.structuredContent, cv);
   assert.equal(cv.contractVersion, CONTRACT_VERSION);
-  rmSync(repo, { recursive: true, force: true });
+  assert.equal(cv.contractVersion, 3);
 });
-
 test('e2e: verb failure is isError, bad line is -32700, server keeps serving afterwards', async () => {
   const repo = makeRepo();
   const child = spawn('node', [MCP_BIN], { cwd: repo });
@@ -201,7 +191,7 @@ test('e2e: verb failure is isError, bad line is -32700, server keeps serving aft
   child.stdout.on('data', (d) => { out += d; });
   const done = new Promise((r) => child.on('close', r));
   child.stdin.write('this is not json\n');
-  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read-memory', arguments: { branch: 'not a branch' } } }) + '\n');
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'parse-branch', arguments: {} } }) + '\n');
   child.stdin.end(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }) + '\n');
   await done;
   const parsed = out.split('\n').filter(Boolean).map((l) => JSON.parse(l));

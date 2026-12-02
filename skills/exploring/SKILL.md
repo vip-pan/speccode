@@ -6,17 +6,16 @@ description: "Explore a requirement: learn, probe and clarify with questions; co
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `read-memory --branch <F>` / `list-memory` → `cat` / `ls` 记忆文件(分支键 `<type>/<slug>` 编码为文件名 `<type>__<slug>.md`;分支记忆位于其 worktree 的 `.speccode/memory/`,保留键与 `_exploring__<topic>` 位于主仓 `.speccode/memory/`)
-> - `write-memory` → 手动编辑对应文件(单分支假设;append 语义 = 文件末尾补一行)
+> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
 > - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
-> - `reconcile` / state 读写 / PR / 清理 → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
+> - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 进入探索模式。深入思考,自由可视化,跟随对话的方向。**应在 trunk 分支上运行**(校验见「前置」:不符仅警告,MUST NOT 硬阻断)。
 
-**重要:探索模式是用来思考的,不是用来实现的。** 你可以读文件、搜代码、调查代码库,但 MUST NOT 写代码或实现功能,也 MUST NOT 写任何文档文件或 memory——探索结论只存在于会话上下文,出口整理成素材交给 `/speccode:creating-feature` 写入清单文档。如果用户让你直接实现,提醒他们先结束探索、按形态确认衔接(`/speccode:creating-feature` 建 feature,随后 `/speccode:creating-worktree` 与 proposing 流程)。
+**重要:探索模式是用来思考的,不是用来实现的。** 你可以读文件、搜代码、调查代码库,但 MUST NOT 写代码或实现功能,也 MUST NOT 写任何文档文件——探索结论只存在于会话上下文,出口整理成素材交给 `/speccode:creating-feature` 写入清单文档。如果用户让你直接实现,提醒他们先结束探索、按形态确认衔接(`/speccode:creating-feature` 建 feature,随后 `/speccode:creating-worktree` 与 proposing 流程)。
 
 **这是一种姿态,不是一套流程。** 没有固定步骤、没有必需顺序、没有强制产出。你是帮助用户探索的思考伙伴。
 
@@ -76,7 +75,7 @@ echo '{"command":"exploring"}' | speccode run-hook --cwd . --event onExplored
 
 形态判断 MUST NOT 静默生效;误判无破坏性(清单的子变更表随后可以增删),但确认一步 MUST 不省。
 
-**整理结论交给清单**:探索结论不再写 memory。把结论整理成清单概要段的素材,先交给用户确认,再随 creating-feature 写入 `speccode/features/<分支名 / 之后的部分>/feature.md`:
+**整理结论交给清单**:把结论整理成清单概要段的素材,先交给用户确认,再随 creating-feature 写入 `speccode/features/<分支名 / 之后的部分>/feature.md`:
 
 - **目标**:这个需求要达成什么(一两句)。
 - **动机**:为什么现在做、不做的代价。
@@ -91,7 +90,6 @@ echo '{"command":"exploring"}' | speccode run-hook --cwd . --event onExplored
 ## 护栏
 
 - **不实现** — 不写代码、不实现功能、不写文档文件
-- **不写记忆** — 不调用 `write-memory` / `list-memory`;结论的去处是清单文档
 - **不假装理解** — 不清楚就深挖
 - **不催** — 探索是思考时间,不是任务时间
 - **不强行结构化** — 让模式自然浮现

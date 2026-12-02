@@ -58,6 +58,13 @@ test('resolveDefaultBranch: fallback-master when only master exists', () => {
   assert.deepEqual(r, { branch: 'master', source: 'fallback-master' });
 });
 
+test('resolveDefaultBranch: main wins when both main and master exist (the lite anchor order)', () => {
+  assert.deepEqual(resolveDefaultBranch(fake({
+    'rev-parse --verify --quiet refs/heads/main': { code: 0, stdout: '', stderr: '' },
+    'rev-parse --verify --quiet refs/heads/master': { code: 0, stdout: '', stderr: '' },
+  })), { branch: 'main', source: 'fallback-main' });
+});
+
 test('resolveDefaultBranch: last-resort when everything misses (incl. empty symbolic-ref output)', () => {
   assert.deepEqual(resolveDefaultBranch(fake({})), { branch: 'main', source: 'last-resort' });
   assert.deepEqual(

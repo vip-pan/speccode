@@ -8,13 +8,12 @@ description: "Execute an implementation plan in batches within this session, wit
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `read-memory --branch <F>` / `list-memory` → `cat` / `ls` 记忆文件(分支键 `<type>/<slug>` 编码为文件名 `<type>__<slug>.md`;分支记忆位于其 worktree 的 `.speccode/memory/`,保留键与 `_exploring__<topic>` 位于主仓 `.speccode/memory/`)
-> - `write-memory` → 手动编辑对应文件(单分支假设;append 语义 = 文件末尾补一行)
+> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
 > - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
-> - `reconcile` / state 读写 / PR / 清理 → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
+> - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 ## 概览
 
@@ -31,10 +30,9 @@ description: "Execute an implementation plan in batches within this session, wit
 ### 入口绑定(第 1 步之前)
 
 1. 确认已在 speccode worktree 中(否则先 `/speccode:creating-worktree`);未经用户明确同意,MUST NOT 在 main/master 上开始
-2. **绑定功能分支**:运行 `speccode reconcile --cwd .`,用返回的 features 找到当前 worktree 所属的功能分支 F;找不到 → 报错"当前 worktree 无法关联任何 active feature",退出。lite 模式(锚点段探测失败)下本步降级:以 `git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出,提示安装引擎),不做对账与状态推进。
-3. **读记忆**:运行 `speccode read-memory --cwd . --branch <F>`;返回非 null 时把 memory 内容作为既有上下文参考,再继续——memory 上下文 MUST 参与第 1 步的批判性审查。
-4. **记录 BASE**:开始执行前 MUST 运行 `git rev-parse HEAD` 记录当前 commit,完成后 code review 以它为 BASE。
-5. **解析工作区与 ledger**:运行 `node <scripts>/sdd-workspace.mjs <PLAN_FILE>` 取 `dir`;若 `<dir>/progress.md` 存在且首行为 `# SDD ledger — plan: <PLAN_FILE>`,凡有 `Task <N>: complete` 行的任务都是 DONE——跳过不重做,从第一个没有完成行的任务继续。
+2. **绑定功能分支**:`git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出)。
+3. **记录 BASE**:开始执行前 MUST 运行 `git rev-parse HEAD` 记录当前 commit,完成后 code review 以它为 BASE。
+4. **解析工作区与 ledger**:运行 `node <scripts>/sdd-workspace.mjs <PLAN_FILE>` 取 `dir`;若 `<dir>/progress.md` 存在且首行为 `# SDD ledger — plan: <PLAN_FILE>`,凡有 `Task <N>: complete` 行的任务都是 DONE——跳过不重做,从第一个没有完成行的任务继续。
 
 ### 第 1 步:加载并审查 Plan
 
@@ -71,15 +69,7 @@ description: "Execute an implementation plan in batches within this session, wit
 ### 第 3 步:完成开发
 
 所有任务完成并验证后:
-- **code review(必经)**:全部任务完成并验证后 MUST 调用 `/speccode:requesting-code-review` 派发审查(BASE 用入口绑定第 4 步记录的 commit;未记录则用分支起点 `git merge-base <trunk> HEAD`);审查反馈按 `/speccode:receiving-code-review` 核实处理。**review 未通过前 MUST NOT 进入收尾路由(syncing/archiving)。**
-- **写记忆**:把本命令产出的执行进度摘要(完成的任务、验证结果,经用户确认或按本命令内置判据)追加到本 feature 的 memory。用 heredoc 经 stdin 传 JSON(不用 `echo '<json>'`:zsh 会把 `\n` 解释成字面换行,摘要含单引号也会破壳):
-  ```bash
-  speccode write-memory --cwd . --branch <F> --json-stdin <<'EOF'
-  {"mode":"append","content":"<摘要>"}
-  EOF
-  ```
-
-**长会话主动记忆**:在以下时机 MUST 主动执行 write-memory(append),不等命令出入口:①每个 task 完成时;②会话上下文显著增长(接近 compact 风险);③compact 恢复后继续工作的首个阶段完成时。写入内容 MUST 是关键决策/进度/待办的摘要,并经用户确认或遵循本命令内置判据。
+- **code review(必经)**:全部任务完成并验证后 MUST 调用 `/speccode:requesting-code-review` 派发审查(BASE 用入口绑定第 3 步记录的 commit;未记录则用分支起点 `git merge-base <trunk> HEAD`);审查反馈按 `/speccode:receiving-code-review` 核实处理。**review 未通过前 MUST NOT 进入收尾路由(syncing/archiving)。**
 
 - **收尾路由**:若 `speccode/changes/<slug>/` 存在(有落地文档)→ 手动模式向用户提问(给出选项)询问、auto 模式自动衔接执行 `/speccode:syncing`,判断依据不充分时 MUST 默认询问而非自动衔接,随后依次 `/speccode:archiving` →(`/speccode:testing`,可选——需用户在场,auto 模式 MUST NOT 自动衔接执行 `/speccode:testing`)→ `/speccode:finishing-worktree`(顺序硬约束:syncing/archiving 需在开发分支(`<type>/<slug>`、非 trunk)上运行,finishing-worktree 会移除 worktree);若不存在 → 直接执行 `/speccode:finishing-worktree`。
 - **REQUIRED SUB-SKILL:** 按上述收尾路由执行(`/speccode:finishing-worktree` 为最终收尾)

@@ -40,7 +40,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 ### Requirement: exploring 纯探索命令
 
-`/speccode:exploring` SHALL 在 trunk 上运行,对需求进行学习/探索/提问澄清;MUST NOT 写任何文档文件或 memory(产出仅存在于会话上下文;结论经整理后由 `/speccode:creating-feature` 写入清单文档的概要段);会话中可用的代码智能工具(如代码图谱/索引类 MCP 或 CLI)MUST 优先用于探索代码,不可用时 MUST 回退到 Grep/Glob/Read 且 MUST NOT 报错;完成后 MUST 引导用户衔接 `/speccode:creating-feature`(手动模式询问,auto 模式自动执行),开发分支随后经 `/speccode:creating-worktree` 创建。
+`/speccode:exploring` SHALL 在 trunk 上运行,对需求进行学习/探索/提问澄清;MUST NOT 写任何文档文件(产出仅存在于会话上下文;结论经整理后由 `/speccode:creating-feature` 写入清单文档的概要段);会话中可用的代码智能工具(如代码图谱/索引类 MCP 或 CLI)MUST 优先用于探索代码,不可用时 MUST 回退到 Grep/Glob/Read 且 MUST NOT 报错;完成后 MUST 引导用户衔接 `/speccode:creating-feature`(手动模式询问,auto 模式自动执行),开发分支随后经 `/speccode:creating-worktree` 创建。
 
 #### Scenario: 不生产文档
 - **WHEN** 用户执行 `/speccode:exploring` 并完成探索

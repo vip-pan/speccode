@@ -1,30 +1,29 @@
 ---
 name: status
-description: "Read-only, location-aware progress report derived from git and the checklists: your own sub-change inside its worktree, the feature's checklist (rows, trailers, pending confirmations, in-flight worktrees, test branch) inside a feature, the in-flight features elsewhere; a labelled transitional block while state still exists (状态总览) Interact in the user's language; ask when it cannot be determined."
+description: "Read-only, location-aware progress report derived from git and the checklists: your own sub-change inside its worktree, the feature's checklist (rows, trailers, pending confirmations, in-flight worktrees, test branch) inside a feature, the in-flight features elsewhere (状态总览) Interact in the user's language; ask when it cannot be determined."
 ---
 
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `read-memory --branch <F>` / `list-memory` → `cat` / `ls` 记忆文件(分支键 `<type>/<slug>` 编码为文件名 `<type>__<slug>.md`;分支记忆位于其 worktree 的 `.speccode/memory/`,保留键与 `_exploring__<topic>` 位于主仓 `.speccode/memory/`)
-> - `write-memory` → 手动编辑对应文件(单分支假设;append 语义 = 文件末尾补一行)
+> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
 > - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
-> - `reconcile` / state 读写 / PR / 清理 → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
+> - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
-显示 speccode 当前状态:按**当前位置**自适应,数据全部来自 git 与清单文档,只读——除过渡期的对账自愈外无副作用:MUST NOT 调用任何写 verb,MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。派生报告末尾一行 config 摘要:`trunk / pr_tool`(lite 也打印)。
+显示 speccode 当前状态:按**当前位置**自适应,数据全部来自 git 与清单文档,只读,无副作用:MUST NOT 调用任何写 verb,MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。派生报告末尾一行 config 摘要:`trunk / pr_tool`(lite 也打印)。
 
 ## 前置
 
-0. **lite 门**:按「引擎可用性」锚点段探测;lite 模式(无引擎)下本命令照常运行——派生报告是纯 git,只是跳过「过渡期块」,并声明「lite 模式:未做对账与状态推进」;`<default-branch>` 按锚点段降级,`<worktree_dir>` 直接取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)。
+0. **lite 门**:按「引擎可用性」锚点段探测;lite 模式(无引擎)下本命令照常运行,输出与完整模式相同——派生报告是纯 git 与清单;`<default-branch>` 与 `<worktree_dir>` 按锚点段降级。
 1. `speccode read-config --cwd .` 加载 config;为 null → 提示先 `/speccode:init` 并退出。
 2. 取主仓根与分支:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;`speccode resolve-worktree-dir --cwd .` 取 `dir` 记作 `<worktree_dir>`;`speccode default-branch --cwd .` 取 `branch` 记作 `<default-branch>`;当前分支 `<当前分支>` = `git rev-parse --abbrev-ref HEAD`,其 `/` 之后的部分记作 `<当前 slug>`。凡向 git 传路径一律 `git -C <主仓根>` 与绝对路径;读清单一律从分支上读:`git -C <主仓根> show <分支>:speccode/features/<slug>/feature.md`,MUST NOT 读工作区里的副本。
 3. **清单解析**(三处共用;清单不存在 → 相应段落标「无清单」;某段缺失 → 该段按空处理并提示「清单缺该段」):「子变更状态表」的数据行(不含表头与分隔行;5 列:子变更 / 分支 / 依赖 / 状态 / 说明,列值两端空白去掉;分支列 `—` = 尚未开工);「变更记录」段里以 `- [ ]` 开头的行 = 待确认条目,归属 = 紧跟复选框的括号标签 `(<子 slug>)`(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<slug>`;`<父编号>` = `<父 slug>` 开头的 8 位十六进制),没有标签 = feature 级——MUST NOT 用正文里的子变更名推断归属;`- [x]` 开头的行 = 已确认(正文以「已驳回:」开头的为已驳回,同样算已确认)。
-4. **在飞 feature**(总览与位置判定共用):`git -C <主仓根> for-each-ref refs/heads --format='%(refname:short)'` 列出的本地分支里,`git -C <主仓根> cat-file -e <分支>:speccode/features/<slug>/feature.md` 成功的(`<slug>` = 分支名 `/` 之后的部分;`test/<default-branch>` 不算)。已归档的 feature 因分支上不再有清单而不在列,MUST NOT 列出。
+4. **在飞 feature**(总览与位置判定共用):`git -C <主仓根> for-each-ref refs/heads --format='%(refname:short)'` 列出的本地分支里,`git -C <主仓根> cat-file -e <分支>:speccode/features/<slug>/feature.md` 成功的(`<slug>` = 分支名 `/` 之后的部分;`test/<default-branch>` 不算)为候选;候选里出现在任一候选清单「子变更状态表」分支列的,是子变更而不是 feature——单子变更沿用父标题,它的分支在同一个路径下带着父清单的副本,MUST NOT 算作在飞 feature;其余即在飞 feature。已归档的 feature 因分支上不再有清单而不在列,MUST NOT 列出。
 5. **落地判定**:`git -C <主仓根> log <feature 分支> --grep='^Speccode-Sub: <分支>$' --format=%h` 非空 = 该行分支已落地(行首行尾锚定的正则——MUST NOT 用 `--fixed-strings`,那仍是子串匹配);一致性 = 清单行状态与 trailer 是否互相印证(`done` ⟺ 有 trailer;分支列为 `—` 的行视为无 trailer),与 finishing-feature 门禁同一套判定,本命令只报告、不阻止。
-6. **位置判定**(按清单推导,不依赖 state):`git -C <主仓根> cat-file -e <当前分支>:speccode/features/<当前 slug>/feature.md` 成功 → **feature 内**(编号 feature 与旧式集成分支同一规则);否则,第 4 步的某个在飞 feature 的清单分支列含 `<当前分支>` → **子变更内**(那个 feature 即 `<feature 分支>`;多于一个 → 全部列出并请用户选);否则 → **总览**。在 `test/<default-branch>` 的测试 worktree 里运行 → 说明「这是测试 worktree,可丢弃」,按**总览**显示。
+6. **位置判定**(按清单推导):第 4 步的某个在飞 feature 的清单分支列含 `<当前分支>` → **子变更内**(那个 feature 即 `<feature 分支>`;多于一个 → 全部列出并请用户选);否则,`git -C <主仓根> cat-file -e <当前分支>:speccode/features/<当前 slug>/feature.md` 成功 → **feature 内**(编号 feature 与旧式集成分支同一规则;单子变更的 worktree 虽带着父清单的副本,已先被上一条判为子变更内);否则 → **总览**。在 `test/<default-branch>` 的测试 worktree 里运行 → 说明「这是测试 worktree,可丢弃」,按**总览**显示。
 
 ## 子变更内(在子变更 worktree 里运行)
 
@@ -49,17 +48,8 @@ description: "Read-only, location-aware progress report derived from git and the
 
 每个在飞 feature(第 4 步)一行:分支名、`done` / 总行数、待确认数、检出情况(`git -C <主仓根> worktree list --porcelain` 里该分支的那一行——旧式集成分支检出在主仓 → 「主仓」;没有 → 「未检出」);其下缩进列出属于它的子变更 worktree(分支名在该 feature 清单分支列里的),没有则不列。然后一行测试分支(存在与否;存在则列出它已包含的在飞子变更分支——`git -C <主仓根> branch --merged <测试分支>` 与各在飞 feature 清单分支列的交集)。`<worktree_dir>/test/` 的测试 worktree 与在飞 feature 自己的 worktree 不算未登记(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径,比较前两边取 realpath);`git -C <主仓根> worktree list --porcelain` 里路径在 `<worktree_dir>` 下、却不属于任何在飞 feature 的 worktree → 单独一行「未登记的 worktree」提示。没有在飞的 feature → 打印「当前没有在飞的 feature」。
 
-## 过渡期块(state 仍在;lite 模式跳过)
-
-标注「过渡期(state 仍在)」,置于派生报告之后;与派生报告不一致时(state 一侧 = 对账返回的 `features` 里按 `branch` 对应清单分支列的条目的 `status`,例如它说 `in_progress` 而清单说 `done`)以派生报告为准并提示:
-
-1. `speccode reconcile --cwd . --advance-pr`;报告 `orphans` / `conflicts`(若有),提示如何处理。
-2. `speccode lint-state --cwd .`:`config.warnings` 或任一 state 条目 `warnings` 非空 → 报告一行,不阻断。
-3. `speccode list-memory --cwd .`:滞留条目(`completed:true` 且 `home:"main"`)一行提示可经 purge-memory 清理。
-
 ## 护栏
 
-- 只读:MUST NOT 调用任何写 verb(过渡期的对账 `--advance-pr` 自愈除外),MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。
+- 只读:MUST NOT 调用任何写 verb,MUST NOT 改清单,MUST NOT 改变任何检出的 HEAD。
 - 清单一律从分支上读(`git show`),MUST NOT 读工作区副本;待确认条目的归属只看括号标签。
-- 派生报告为准:过渡期块与派生报告不一致时以派生报告为准。
 - 在测试 worktree 里运行按总览显示,并说明它可丢弃。

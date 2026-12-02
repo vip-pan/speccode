@@ -8,7 +8,7 @@
 
 ### Requirement: 引擎可用性锚点段
 
-每个含引擎 verb 调用的 skill(正文出现 `speccode <verb>` 调用形态者——反引号内联形态,或围栏代码块里行首(可带缩进)或管道之后带 `--cwd` 的命令行;`/speccode:` 命令名引用不计)SHALL 在 frontmatter 之后、首个 `##` 标题之前包含**同一段逐字一致**的「引擎可用性」锚点段,内容 MUST 包含:探测命令 `command -v speccode`;读类降级表(read-config → cat 主仓根 `.speccode/config.json`、read-memory / list-memory → cat / ls 记忆文件、键编码 `<type>/<slug>` → `<type>__<slug>`);写类降级(write-memory → 手动文件编辑(单分支假设)、write-config → 仅 init 手写最小 config 例外);`plugin-root` → 宿主报告的 skill 目录上两级;`default-branch` → git 三连(symbolic-ref origin/HEAD → 本地 main → 本地 master);`run-hook` → 静默跳过;编排类(reconcile / state / PR / 清理)不可用 + 安装引导(`npm i -g speccode` 或宿主 PATH shim)。主仓根定位 = `dirname $(git rev-parse --path-format=absolute --git-common-dir)`、worktree 根 = `git rev-parse --show-toplevel`(纯 git,POSIX 一行)。零引擎调用的 skill MUST NOT 含锚点段。调用判定 MUST 同时覆盖内联与围栏两种形态。锚点段逐字一致性 MUST 由守卫测试钉死(全量比对)。
+每个含引擎 verb 调用的 skill(正文出现 `speccode <verb>` 调用形态者——反引号内联形态,或围栏代码块里行首(可带缩进)或管道之后带 `--cwd` 的命令行;`/speccode:` 命令名引用不计)SHALL 在 frontmatter 之后、首个 `##` 标题之前包含**同一段逐字一致**的「引擎可用性」锚点段,内容 MUST 包含:探测命令 `command -v speccode`;读类降级表(read-config → cat 主仓根 `.speccode/config.json`);写类降级(write-config → 仅 init 手写最小 config 例外);`plugin-root` → 宿主报告的 skill 目录上两级;`default-branch` → git 三连(symbolic-ref origin/HEAD → 本地 main → 本地 master);`run-hook` → 静默跳过;读类降级 `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根);编排类(`query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch`)不可用 + 安装引导(`npm i -g speccode` 或宿主 PATH shim)。主仓根定位 = `dirname $(git rev-parse --path-format=absolute --git-common-dir)`、worktree 根 = `git rev-parse --show-toplevel`(纯 git,POSIX 一行)。零引擎调用的 skill MUST NOT 含锚点段。调用判定 MUST 同时覆盖内联与围栏两种形态。锚点段逐字一致性 MUST 由守卫测试钉死(全量比对)。
 
 #### Scenario: 锚点段存在且一致
 - **WHEN** 对全部 skills 运行守卫:提取含引擎调用的 skill 的锚点段
@@ -28,20 +28,21 @@
 
 ### Requirement: 编排命令的 lite 拒绝
 
-creating-worktree / creating-feature / finishing-worktree / finishing-feature 四命令在探测到引擎缺失时 SHALL 在步骤开头打印「本命令依赖编排引擎(state/对账/PR),lite 模式不可用;已中止,未做任何改动」并中止——MUST NOT 提供半套 worktree/state/PR 的手动替代步骤(那会制造 state 孤儿与未对账分支)。status 命令 SHALL 降级为只读报告:按锚点段降级表以 git 直达手工汇总,不做对账、不做状态推进。
+creating-worktree / creating-feature / finishing-worktree / finishing-feature 四命令在探测到引擎缺失时 SHALL 在步骤开头打印「本命令依赖编排引擎(分支编号 / PR / 清理),lite 模式不可用;已中止,未做任何改动」并中止——MUST NOT 提供半套 worktree/PR 的手动替代步骤(那会制造无法收尾的分支)。status 命令在 lite 下照常运行:派生报告是纯 git 与清单,按锚点段降级表取 config 与主干名。
 
 #### Scenario: creating-worktree lite 中止
 - **WHEN** 引擎缺失时执行 /speccode:creating-worktree
-- **THEN** 打印中止语并退出;无 git worktree / state / 记忆 move 被执行
+- **THEN** 打印中止语并退出;无 git worktree / 分支被创建
 
 #### Scenario: status lite 只读
 - **WHEN** 引擎缺失时执行 /speccode:status
-- **THEN** 命令以 git 命令(log / worktree list / status)手工汇总只读信息,明确声明「lite 模式:未做对账与状态推进」
+- **THEN** 命令以 git 命令(log / worktree list / show)与清单文档汇总只读信息,输出与完整模式相同
 
 #### Scenario: 无半套编排
 - **WHEN** 审计四个编排命令的 prose
-- **THEN** 不存在「手动建 worktree 后手写 state」或「手动合并后手改 state」类替代步骤
+- **THEN** 不存在「手动建 worktree 后手工收尾」或「手动合并后手工回写」类替代步骤
 
 #### Scenario: 文档流命令的 lite F 绑定
-- **WHEN** lite 模式下执行 proposing / brainstorming / writing-plans / applying / syncing / executing-plans / subagent-driven-development 的分支绑定步骤(引擎路径经 reconcile 绑定 F)
-- **THEN** 命令 MUST 降级为 `git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出并提示安装引擎),不做对账与状态推进——文档流在 lite 下完整可用
+- **WHEN** lite 模式下执行 proposing / brainstorming / writing-plans / applying / executing-plans / subagent-driven-development / syncing / archiving 的分支绑定步骤(引擎路径与 lite 路径相同)
+- **THEN** 命令 MUST 降级为 `git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出)——文档流在 lite 下完整可用
+
