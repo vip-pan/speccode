@@ -143,19 +143,28 @@ test('the facade documents hardcode no version and no test count', () => {
     for (const m of text.matchAll(/\b\d+\s*(passing\s+|failing\s+)?(tests?|test cases)\b|\d+\s*个\s*(测试(用例)?|用例)/g)) assert.fail(`${name} looks like a test count: ${m[0]}`);
   }
   // the one version statement the design document makes is derived, not typed: its contract-upgrade sentence must agree
-  // with the unreleased CHANGELOG bumps, which must step by one onto the engine's contract version
-  const unreleased = read('CHANGELOG.md').split('\n## ')[0];
-  const bumps = [...unreleased.matchAll(/(?:契约版本|`CONTRACT_VERSION`) (\d+) → (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]).sort((a, b) => a[0] - b[0]);
-  assert.ok(bumps.length >= 1, 'the unreleased CHANGELOG section records no contract bump: once a release is cut, the design document\'s upgrade sentence and this assertion are rewritten together');
+  // with the CHANGELOG bumps since the last release, which must step by one onto the engine's contract version.
+  // One entry per version heading, newest first
+  const sections = read('CHANGELOG.md').split(/^## /m).slice(1).filter((s) => s.startsWith('['));
+  const bumpsIn = (text) => [...text.matchAll(/(?:契约版本|`CONTRACT_VERSION`) (\d+) → (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]).sort((a, b) => a[0] - b[0]);
+  // the release discipline the spec states: a version bump never lands without its CHANGELOG section
+  for (const v of versions) assert.ok(sections.some((s) => s.startsWith(`[${v}]`)), `the CHANGELOG carries the section of version ${v}`);
+  // the bumps counted are those under [Unreleased] while it records any, otherwise those of the newest release —
+  // the same entries once they are finalized under a version heading
+  const [newest = ''] = sections;
+  const unreleased = newest.startsWith('[Unreleased]');
+  const underUnreleased = unreleased ? bumpsIn(newest) : [];
+  const bumps = underUnreleased.length >= 1 ? underUnreleased : bumpsIn(sections[unreleased ? 1 : 0] ?? '');
+  assert.ok(bumps.length >= 1, 'the CHANGELOG records no contract bump for the upgrade sentence to count: a release without a bump rewrites the design document\'s upgrade sentence and this assertion together');
   bumps.forEach(([, to], i) => assert.equal(to, bumps[0][0] + i + 1, `contract bump ${i + 1} steps by one`));
-  assert.equal(bumps.at(-1)[1], CONTRACT_VERSION, 'the unreleased bumps end at the engine\'s contract version');
+  assert.equal(bumps.at(-1)[1], CONTRACT_VERSION, 'the bumps end at the engine\'s contract version');
   const [first] = bumps[0], times = bumps.length;
   const ENGLISH = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], HANZI = ['零', '一', '两', '三', '四', '五', '六', '七', '八', '九', '十'];
   assert.ok(times < ENGLISH.length, 'the count words cover the number of bumps');
   for (const [lang, md] of Object.entries(DESIGN)) {
     const sentence = md.split('\n').find((l) => /contract version was raised|MCP 契约版本/.test(l));
     assert.ok(sentence?.includes(`(${first} → ${CONTRACT_VERSION})`), `${lang}: the upgrade sentence spans ${first} → ${CONTRACT_VERSION} as the CHANGELOG records`);
-    assert.ok(lang === 'en' ? sentence.includes(times === 1 ? 'raised once' : `raised ${ENGLISH[times]} times`) : sentence.includes(`升了${HANZI[times]}次`), `${lang}: the upgrade sentence counts the ${times} unreleased bumps`);
+    assert.ok(lang === 'en' ? sentence.includes(times === 1 ? 'raised once' : `raised ${ENGLISH[times]} times`) : sentence.includes(`升了${HANZI[times]}次`), `${lang}: the upgrade sentence counts the ${times} bumps`);
   }
 });
 

@@ -322,14 +322,14 @@ Claude Code 是主宿主;另外五个宿主从同一个仓库安装(指向共享
 
 ### 无状态引擎的升级要点
 
-未发布的这次重构是破坏性的;细节见 CHANGELOG 各条:
+这次重构是破坏性的;细节见 CHANGELOG 各条:
 
 - `.speccode/state/` 与 `.speccode/memory/` 不再被读写。遗留目录无害;`/speccode:reset` 会询问是否删除,也可以手工删。
 - `creating-feature` 是**所有**变更的入口;`creating-worktree` 在 feature worktree 内从 feature 分支切出子变更分支。
 - `finishing-worktree` 本地落到 feature 分支(不发 PR);`finishing-feature` 为每个 feature 开唯一的 PR 到 trunk。
 - `config.language` 已退役;`init` 不再询问。
 - 仓内的 `speccode/knowledge/` 知识集已失效;还想保留的内容请搬进你的指令文件或外部记忆组件。
-- MCP 契约版本自上个发布版起升了三次(1 → 4):知识集、state、memory 与便利类 tool 现在回应 `unknown tool`;确切清单见 CHANGELOG。
+- MCP 契约版本相对上一个发布版升了三次(1 → 4):知识集、state、memory 与便利类 tool 现在回应 `unknown tool`;确切清单见 CHANGELOG。
 
 ## 12. 理念
 
