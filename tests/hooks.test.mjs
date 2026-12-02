@@ -2,11 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { HOOK_EVENTS, buildHookPayload, runHook } from '../lib/hooks.mjs';
 
-test('HOOK_EVENTS has exactly the 14 fixed events', () => {
-  assert.equal(HOOK_EVENTS.length, 14);
-  assert.ok(HOOK_EVENTS.includes('onTaskCompleted'));
-  assert.ok(HOOK_EVENTS.includes('onSynced'));
-  assert.ok(HOOK_EVENTS.includes('onArchived'));
+test('HOOK_EVENTS has exactly the 16 fixed events', () => {
+  assert.deepEqual([...HOOK_EVENTS].sort(), [
+    'onExplored', 'onFeatureCreated', 'onWorktreeCreated', 'onProposed', 'onBrainstormed', 'onPlanned', 'onTaskCompleted',
+    'onCodeReviewRequested', 'onCodeReviewCompleted', 'onWorktreeFinished', 'onFeatureFinished', 'onPrOpened', 'onSynced', 'onArchived',
+    // testing: one notification when the real merges are done, one per test-source result
+    'onTestMerged', 'onTested',
+  ].sort());
 });
 
 test('buildHookPayload fills the envelope and merges caller fields', () => {

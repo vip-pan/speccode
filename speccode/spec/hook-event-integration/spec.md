@@ -2,7 +2,7 @@
 
 ## Purpose
 
-配置驱动的生命周期事件钩子:`.speccode/config.json` 的 hooks 字段、14 个固定事件枚举、stdin 单行 JSON 载荷、warn-only 失败语义、run-hook verb 与各命令接线节点,为 IM 通知等外部集成与 SDD 自动化提供挂点。
+配置驱动的生命周期事件钩子:`.speccode/config.json` 的 hooks 字段、16 个固定事件枚举、stdin 单行 JSON 载荷、warn-only 失败语义、run-hook verb 与各命令接线节点,为 IM 通知等外部集成与 SDD 自动化提供挂点。
 
 ## Requirements
 
@@ -24,7 +24,7 @@
 
 ### Requirement: 事件名固定枚举
 
-引擎 SHALL 定义固定事件枚举:`{onExplored, onFeatureCreated, onWorktreeCreated, onProposed, onBrainstormed, onPlanned, onTaskCompleted, onCodeReviewRequested, onCodeReviewCompleted, onWorktreeFinished, onFeatureFinished, onPrOpened, onSynced, onArchived}`。调用未配置的事件 MUST 为成功 no-op;调用枚举外事件名 MUST 返回成功并带 `warning` 字段(防拼写错误静默失效)。
+引擎 SHALL 定义固定事件枚举(16 个):`{onExplored, onFeatureCreated, onWorktreeCreated, onProposed, onBrainstormed, onPlanned, onTaskCompleted, onCodeReviewRequested, onCodeReviewCompleted, onWorktreeFinished, onFeatureFinished, onPrOpened, onSynced, onArchived, onTestMerged, onTested}`。调用未配置的事件 MUST 为成功 no-op;调用枚举外事件名 MUST 返回成功并带 `warning` 字段(防拼写错误静默失效)。
 
 #### Scenario: 未配置事件 no-op
 - **WHEN** 触发枚举内事件但 config.hooks 未配置该事件
@@ -36,15 +36,21 @@
 
 ### Requirement: 事件载荷
 
-hook 进程 SHALL 经 stdin 收到单行 JSON,至少含 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command` 五个字段,并按事件可得性含 `feature_branch`、`worktree_branch`、`pr_number`、`task`。分工:引擎 MUST 只补 envelope 四字段(`event`/`timestamp`/`repo_root`/`cwd`);`command` 与事件上下文字段 MUST 由调用方(命令层)在 payload 片段中传入。run-hook 的 stdin 读取 MUST 容忍空输入(视为 `{}`),不阻塞等待。
+hook 进程 SHALL 经 stdin 收到单行 JSON,至少含 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command` 五个字段,并按事件可得性含 `feature_branch`、`worktree_branch`、`pr_number`、`task`、`worktree_branches`、`test_branch`、`source`、`result`。分工:引擎 MUST 只补 envelope 四字段(`event`/`timestamp`/`repo_root`/`cwd`);`command` 与事件上下文字段 MUST 由调用方(命令层)在 payload 片段中传入。run-hook 的 stdin 读取 MUST 容忍空输入(视为 `{}`),不阻塞等待。
+
+文档流与代码审查命令(applying / archiving / brainstorming / executing-plans / proposing / subagent-driven-development / syncing / writing-plans / requesting-code-review / receiving-code-review)载荷里的占位符 `<F>` / `<W>` MUST 在各自正文里定义——均为当前分支(`git rev-parse --abbrev-ref HEAD`),MUST NOT 留下未定义的占位符。
 
 #### Scenario: 载荷为单行 JSON
 - **WHEN** 任一 hook 被触发
 - **THEN** 其 stdin MUST 为恰好一行的合法 JSON,含 event/timestamp/repo_root/cwd/command 五字段
 
 #### Scenario: 按可得性附带上下文字段
-- **WHEN** onWorktreeFinished 触发且当前 feature 与 worktree 已知、PR 已创建
-- **THEN** 载荷 MUST 含 feature_branch、worktree_branch、pr_number
+- **WHEN** onFeatureFinished 触发且 PR 已创建,或 onWorktreeFinished 触发
+- **THEN** 前者载荷 MUST 含 feature_branch、pr_number;后者载荷 MUST 含 feature_branch、worktree_branch(子变更不建 PR,没有 pr_number)
+
+#### Scenario: 测试事件附带测试上下文
+- **WHEN** `onTestMerged` 触发
+- **THEN** 载荷 MUST 含 feature_branch、worktree_branches(数组)、test_branch;`onTested` 触发时载荷 MUST 含 feature_branch、test_branch、source(`local` / `ci` / `manual`)、result(`pass` / `fail`)
 
 #### Scenario: 空 stdin 片段容忍
 - **WHEN** 命令层未向 run-hook 的 stdin 写入任何内容
@@ -80,14 +86,14 @@ hook 进程非零退出、超时(默认 30 秒)或命令不可执行时,主命�
 
 ### Requirement: run-hook verb 与调用节点
 
-引擎 SHALL 暴露 `run-hook --event <name>` verb(事件载荷片段经 stdin 传入,引擎补齐 envelope 字段)。各命令 MUST 在对应生命周期节点调用:exploring→onExplored、creating-feature→onFeatureCreated、creating-worktree→onWorktreeCreated、proposing→onProposed、brainstorming→onBrainstormed、writing-plans→onPlanned、applying 每条 tasks.md 条目完成→onTaskCompleted、SDD/executing-plans 每个 task 完成→onTaskCompleted、requesting-code-review→onCodeReviewRequested、receiving-code-review→onCodeReviewCompleted、finishing-worktree→onWorktreeFinished(PR 创建后另触发 onPrOpened)、finishing-feature→onFeatureFinished(及 onPrOpened)、syncing→onSynced、archiving→onArchived。
+引擎 SHALL 暴露 `run-hook --event <name>` verb(事件载荷片段经 stdin 传入,引擎补齐 envelope 字段);事件枚举 SHALL 为固定的 16 个:原 14 个加 `onTestMerged`、`onTested`。各命令 MUST 在对应生命周期节点调用:exploring→onExplored、creating-feature→onFeatureCreated、creating-worktree→onWorktreeCreated、proposing→onProposed、brainstorming→onBrainstormed、writing-plans→onPlanned、applying 每条 tasks.md 条目完成→onTaskCompleted、SDD/executing-plans 每个 task 完成→onTaskCompleted、requesting-code-review→onCodeReviewRequested、receiving-code-review→onCodeReviewCompleted、finishing-worktree→onWorktreeFinished、finishing-feature→onFeatureFinished(及 onPrOpened)、syncing→onSynced、archiving→onArchived、testing→onTestMerged(合入完成)与 onTested(每个测试来源出结果)。
 
 #### Scenario: 命令在节点触发对应事件
-- **WHEN** creating-feature 成功创建功能分支并登记 state
+- **WHEN** creating-feature 成功创建功能分支与清单
 - **THEN** 命令 MUST 以 event=onFeatureCreated 调用 run-hook
 
 #### Scenario: PR 创建后触发 onPrOpened
-- **WHEN** finishing-worktree 或 finishing-feature 成功创建 PR
+- **WHEN** finishing-feature 成功创建 PR
 - **THEN** 命令 MUST 以 event=onPrOpened、载荷含 pr_number 调用 run-hook
 
 #### Scenario: SDD 每个 task 完成触发 onTaskCompleted
@@ -97,3 +103,12 @@ hook 进程非零退出、超时(默认 30 秒)或命令不可执行时,主命�
 #### Scenario: applying 每条完成触发 onTaskCompleted
 - **WHEN** applying 完成并勾选 tasks.md 的一条条目
 - **THEN** 命令 MUST 以 event=onTaskCompleted、载荷含条目序号调用 run-hook
+
+#### Scenario: testing 合入后触发 onTestMerged
+- **WHEN** testing 把所选子变更全部真实合并进测试分支
+- **THEN** 命令 MUST 以 event=onTestMerged、载荷含 feature_branch、worktree_branches、test_branch 调用 run-hook
+
+#### Scenario: 测试出结果触发 onTested
+- **WHEN** testing 的某个测试来源(本地 / CI / 人工)得到结果
+- **THEN** 命令 MUST 以 event=onTested、载荷含 test_branch、source、result 调用 run-hook
+

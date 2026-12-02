@@ -35,11 +35,11 @@ MCP tool 面 SHALL 与引擎 verb 表一一对应:每个 verb(排除清单 `plug
 - **THEN** 返回的 tool 名集合等于 verb 表键集合减去 `plugin-root`,每个 tool 的 `inputSchema.type` 为 `object` 且 `description` 非空
 
 #### Scenario: 写类 tool 经 payload 落盘
-- **WHEN** 对已 init 的仓库调用 `tools/call` `write-state`,`arguments` 为 `{cwd, branch:"feature/x", payload:{...合法 v3 state}}`
-- **THEN** `.speccode/state/branches/feature__x.json` 经原子写落盘,内容与 payload 一致,随后 `tools/call reconcile` 的 `features` 含该分支
+- **WHEN** 对已 init 的仓库调用 `tools/call` `write-config`,`arguments` 为 `{cwd, payload:{...合法 config}}`
+- **THEN** `.speccode/config.json` 经原子写落盘,内容与 payload 一致,随后 `tools/call read-config` 返回同一 config
 
 #### Scenario: verb 失败映射 isError
-- **WHEN** 调用 `tools/call` `read-memory` 且 `arguments.branch` 为非法分支名
+- **WHEN** 调用 `tools/call` `query-pr` 且 `arguments.number` 缺失
 - **THEN** 回应为 JSON-RPC 成功结果,`result.isError` 为 `true`,`result.structuredContent.ok` 为 `false` 且含 `error`
 
 #### Scenario: 同 verb 双前端输出一致
@@ -48,7 +48,7 @@ MCP tool 面 SHALL 与引擎 verb 表一一对应:每个 verb(排除清单 `plug
 
 ### Requirement: 契约版本自报
 
-引擎 SHALL 在 `lib/contract.mjs` 导出整数常量 `CONTRACT_VERSION`,其覆盖范围(state v3 形状、config v3 形状、memory 键模型、verb 输出形状)MUST 以注释写明;任何 prose 可见的不兼容形状变更 MUST 递增该值。引擎 SHALL 提供 `contract-version` verb 与同名 tool,返回 `{ok:true, contractVersion, engineVersion, protocolVersions}`(`engineVersion` 读自 `package.json`,`protocolVersions` 为 MCP 支持清单);MCP `initialize` 结果的 `instructions` MUST 含契约版本数字。
+引擎 SHALL 在 `lib/contract.mjs` 导出整数常量 `CONTRACT_VERSION`,其覆盖范围(config v3 形状、verb 与 tool 清单、verb 输出形状)MUST 以注释写明;任何 prose 可见的不兼容形状变更 MUST 递增该值。引擎 SHALL 提供 `contract-version` verb 与同名 tool,返回 `{ok:true, contractVersion, engineVersion, protocolVersions}`(`engineVersion` 读自 `package.json`,`protocolVersions` 为 MCP 支持清单);MCP `initialize` 结果的 `instructions` MUST 含契约版本数字。
 
 #### Scenario: verb 与 tool 同值
 - **WHEN** 分别经 CLI `contract-version` 与 `tools/call contract-version` 查询

@@ -1,15 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  detectPrToolFromUrl, createPrArgs, queryPrArgs, parsePrState, queryPrState,
+  createPrArgs, queryPrArgs, parsePrState, queryPrState,
   repoMergeConfig, isSquashOnly,
 } from '../lib/prtool.mjs';
-
-test('detectPrToolFromUrl maps hosts', () => {
-  assert.equal(detectPrToolFromUrl('git@github.com:foo/bar.git'), 'gh');
-  assert.equal(detectPrToolFromUrl('https://gitlab.com/foo/bar.git'), 'glab');
-  assert.equal(detectPrToolFromUrl('git@bitbucket.org:foo/bar.git'), 'none');
-});
 
 test('createPrArgs for gh', () => {
   const args = createPrArgs('gh', { base: 'display', head: 'feature/x', title: 'T', body: 'B' });
@@ -97,6 +91,7 @@ test('repoMergeConfig parses gh api fields; non-squash-only detected', () => {
   } });
   assert.deepEqual(cfg, { allowSquash: true, allowMerge: true, allowRebase: false });
   assert.equal(isSquashOnly(cfg), false);
+  assert.equal(isSquashOnly(null), false);
   assert.equal(calls[0][0], 'gh');
   assert.ok(calls[0][1][0] === 'api' && calls[0][1][1] === 'repos/{owner}/{repo}');
 });

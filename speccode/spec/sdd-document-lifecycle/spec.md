@@ -8,7 +8,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 ### Requirement: speccode 文档目录布局
 
-目标项目的 speccode 文档 SHALL 组织为:`speccode/changes/<slug>/{propose,brainstorm,plan}/`(活跃变更)、`speccode/spec/`(syncing 合并后的主规格)、`speccode/archive/<YYYY-MM-DD>-<slug>/`(归档)。`<slug>` MUST 等于所属 feature 分支的 slug 段。
+目标项目的 speccode 文档 SHALL 组织为:`speccode/features/<slug>/feature.md`(feature 清单文档,随 feature 分支 tracked)、`speccode/changes/<slug>/{propose,brainstorm,plan}/`(活跃变更)、`speccode/spec/`(syncing 合并后的主规格)、`speccode/archive/<YYYY-MM-DD>-<slug>/`(归档)。变更文档的 `<slug>` MUST 等于其所在分支名的 slug 段(编号命名下:feature 分支为 `<编号>-<标题>`,子变更分支为 `<父编号>-<子标题>`);清单文档的 `<slug>` MUST 等于 feature 分支的 slug 段。
 
 #### Scenario: 三类目录各司其职
 - **WHEN** 一个需求经历 proposing、syncing、archiving 全流程
@@ -21,6 +21,10 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 #### Scenario: 同 feature 多轮开发重建 changes 目录
 - **WHEN** 同一 feature 的第一轮变更已 archiving(目录已移走),第二轮 proposing 启动
 - **THEN** MUST 重新创建 `speccode/changes/<slug>/`,与前一轮归档目录 `speccode/archive/<date>-<slug>/` 不冲突
+
+#### Scenario: 编号 feature 与子变更的文档目录
+- **WHEN** feature 分支为 `feature/a1b2c3d4-checkout-flow`,其子变更分支为 `worktree/a1b2c3d4-cart`
+- **THEN** 清单文档 MUST 为 `speccode/features/a1b2c3d4-checkout-flow/feature.md`,子变更文档目录 MUST 为 `speccode/changes/a1b2c3d4-cart/`
 
 ### Requirement: 文档全分支 tracked 语义
 
@@ -36,23 +40,23 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 ### Requirement: exploring 纯探索命令
 
-`/speccode:exploring` SHALL 在 trunk 上运行,对需求进行学习/探索/提问澄清;MUST NOT 写任何文档文件(产出仅存在于会话上下文;「文档文件」指 `speccode/` 下的需求文档,`.speccode/memory/` 运行时记忆不在此列,按 session-memory 规则承接);项目中配置了代码智能工具(config.code_intel_tools)且其在会话中可用时 MUST 优先用其探索代码,不可用时 MUST 回退到 Grep/Glob/Read;完成后 MUST 引导用户衔接 `/speccode:creating-feature` 与 `/speccode:creating-worktree`(手动模式询问,auto 模式自动执行)。
+`/speccode:exploring` SHALL 在 trunk 上运行,对需求进行学习/探索/提问澄清;MUST NOT 写任何文档文件(产出仅存在于会话上下文;结论经整理后由 `/speccode:creating-feature` 写入清单文档的概要段);会话中可用的代码智能工具(如代码图谱/索引类 MCP 或 CLI)MUST 优先用于探索代码,不可用时 MUST 回退到 Grep/Glob/Read 且 MUST NOT 报错;完成后 MUST 引导用户衔接 `/speccode:creating-feature`(手动模式询问,auto 模式自动执行),开发分支随后经 `/speccode:creating-worktree` 创建。
 
 #### Scenario: 不生产文档
 - **WHEN** 用户执行 `/speccode:exploring` 并完成探索
 - **THEN** 工作区 MUST NOT 新增任何 speccode 文档文件,探索结论仅存在于会话上下文
 
 #### Scenario: 代码智能工具优先与回退
-- **WHEN** `config.code_intel_tools` 含 understand-anything 且其能力在会话中可用
+- **WHEN** 会话中存在可用的代码智能工具(如代码图谱/索引类 MCP)
 - **THEN** 探索代码时 MUST 优先使用该工具;若不可用,MUST 回退到 Grep/Glob/Read 且不报错
 
 #### Scenario: 完成后衔接引导
 - **WHEN** exploring 结束且当前非 auto 模式
-- **THEN** 命令 MUST 询问用户是否执行 `/speccode:creating-feature` 与 `/speccode:creating-worktree`
+- **THEN** 命令 MUST 询问用户是否执行 `/speccode:creating-feature`
 
 #### Scenario: auto 模式自动衔接
 - **WHEN** exploring 结束且当前处于 auto 模式(按 Claude Code / Codex 等工具的会话执行模式判断)
-- **THEN** 命令 MUST 自动衔接执行 creating-feature 与 creating-worktree;判断依据不充分时 MUST 默认询问而非自动衔接
+- **THEN** 命令 MUST 自动衔接执行 creating-feature;判断依据不充分时 MUST 默认询问而非自动衔接
 
 ### Requirement: proposing 文档生成
 
@@ -132,7 +136,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 ### Requirement: 命令衔接链
 
-文档与执行命令的「下一步」引导 SHALL 构成分级链路。公共前段:exploring→creating-feature→creating-worktree→proposing(定层)。分层段:Tier 1 走 applying→requesting-code-review;Tier 2 走 writing-plans→subagent-driven-development 或 executing-plans;Tier 3 走 brainstorming→writing-plans(硬门禁)→subagent-driven-development 或 executing-plans。公共后段:(syncing→archiving)→finishing-worktree→finishing-feature。其中:writing-plans 完成后 MUST 引导二选一执行命令;三条执行路径(subagent-driven-development / executing-plans / applying)的完成点 MUST 走 requesting-code-review;systematic-debugging 的修复实现阶段 MUST 联动 test-driven-development 与 verification-before-completion。
+文档与执行命令的「下一步」引导 SHALL 构成分级链路。公共前段:exploring→creating-feature→creating-worktree→proposing(定层)。分层段:Tier 1 走 applying→requesting-code-review;Tier 2 走 writing-plans→subagent-driven-development 或 executing-plans;Tier 3 走 brainstorming→writing-plans(硬门禁)→subagent-driven-development 或 executing-plans。公共后段:(syncing→archiving)→(testing,可选,需用户在场,auto 模式 MUST NOT 自动衔接)→finishing-worktree→finishing-feature。其中:writing-plans 完成后 MUST 引导二选一执行命令;三条执行路径(subagent-driven-development / executing-plans / applying)的完成点 MUST 走 requesting-code-review;systematic-debugging 的修复实现阶段 MUST 联动 test-driven-development 与 verification-before-completion。
 
 #### Scenario: writing-plans 终态引导
 - **WHEN** writing-plans 完成计划编写
@@ -144,7 +148,7 @@ speccode 自有文档生命周期:exploring / proposing / brainstorming / writin
 
 #### Scenario: executing-plans 完成点 review
 - **WHEN** executing-plans 全部任务完成并验证
-- **THEN** MUST 按 requesting-code-review 派发审查后才进入收尾(syncing/archiving/finishing-worktree)
+- **THEN** MUST 按 requesting-code-review 派发审查后才进入收尾(syncing/archiving/可选 testing/finishing-worktree)
 
 #### Scenario: applying 完成 review
 - **WHEN** applying 全部条目完成并验证
@@ -272,22 +276,6 @@ proposing、brainstorming、writing-plans、syncing、archiving 五个命令在�
 - **WHEN** 控制器从崩溃恢复,读取进度
 - **THEN** 恢复判断 MUST 仅依据 ledger(`progress.md`)的 complete 行,plan 的 `[x]` MUST NOT 作为恢复信号
 
-### Requirement: 工件语言与语言守护
-
-speccode 产出的工件(proposal/design/specs/tasks/plan/knowledge 文档、PR 标题与正文、簿记 commit subject)MUST 使用 `config.language` 所指语言书写;`config.language` 缺失时 MUST 跟随交互语言。产工件命令(proposing、brainstorming、writing-plans、syncing、archiving、distilling-knowledge、recording-knowledge、applying、finishing-worktree、finishing-feature)在落工件前 SHALL 检测会话交互语言与 `config.language`(已登记时)是否一致:不一致 MUST 向用户提问(每会话至多一次);用户确认更换语言后 MUST 提醒其经 init 重置 config.language;命令自身 MUST NOT 直接改写 config.language。
-
-#### Scenario: 工件跟随 config.language
-- **WHEN** config.language 为 ja 且用户以日语交互执行 proposing
-- **THEN** 生成的 proposal/design/specs/tasks MUST 为日语
-
-#### Scenario: 缺失跟随交互
-- **WHEN** config 无 language 字段且用户以中文交互执行 proposing
-- **THEN** 生成工件为中文,行为与升级前一致
-
-#### Scenario: 语言不一致守护
-- **WHEN** config.language 为 en 而会话交互语言为日语,命令即将落工件
-- **THEN** 命令 MUST 提问一次(该会话内不重复);用户确认更换 → 提醒其经 init 重置;用户选择保持 → 按 config.language 继续产工件
-
 ### Requirement: ledger 脚本化
 
 ledger 的 BASE 记录与完成行写入 SHALL 经伴生脚本完成,命令层 MUST NOT 手写 `Task <N>: complete` 行:
@@ -314,3 +302,22 @@ ledger 的 BASE 记录与完成行写入 SHALL 经伴生脚本完成,命令层 M
 #### Scenario: 完成行单次追加
 - **WHEN** 两个 task 的 `task-done.mjs` 先后成功
 - **THEN** ledger 恰含身份行 + 两条完成行,无空行粘连、无半行
+
+### Requirement: 工件语言
+
+speccode 产出的工件(proposal/design/specs/tasks/plan 文档、PR 标题与正文、簿记 commit subject)SHALL 按以下优先级确定语言:① 项目指令文件(AGENTS.md / CLAUDE.md)中对工件语言的约定——该级经宿主把项目指令文件载入会话上下文而生效,speccode 自身不提供读取或登记机制;② 用户在会话中的直接声明;③ 会话交互语言。speccode MUST NOT 提供语言类 config 字段,产工件命令 MUST NOT 新增专门的语言询问步骤(各 skill description 既有的「无法判断时向用户提问」一般纪律不受影响);项目未作约定时 MUST NOT 注入任何缺省语言值。
+
+#### Scenario: 项目约定优先
+
+- **WHEN** AGENTS.md 约定「文档与 PR 用英文」,而用户以中文交互执行 proposing
+- **THEN** 生成的 proposal/design/specs/tasks MUST 为英文,命令 MUST NOT 新增语言询问步骤
+
+#### Scenario: 无约定跟随交互
+
+- **WHEN** 项目指令文件没有语言约定,用户也没有在会话中声明,并以中文交互执行 proposing
+- **THEN** 生成工件为中文
+
+#### Scenario: 会话声明优先于交互语言
+
+- **WHEN** 用户在会话中声明「本次 PR 标题用英文」,其余以中文交互
+- **THEN** PR 标题 MUST 为英文,其余工件跟随交互语言;命令 MUST NOT 提醒经 init 重置任何字段

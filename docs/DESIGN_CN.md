@@ -6,16 +6,16 @@
 
 ## 1. speccode 是什么
 
-speccode 是一个面向 coding-agent CLI 的流程编排插件——Claude Code 为经过持续 dogfood 的主宿主,并提供 Codex、Kimi Code、ZCode、OpenCode、Pi 适配(各宿主安装状态见 §11 的多宿主入口表)——用一组 `/speccode:*` slash 命令把「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化」这些原本靠人工约定的环节固化为可执行原语。
+speccode 是一个面向 coding-agent CLI 的流程编排插件——Claude Code 为经过持续 dogfood 的主宿主,并提供 Codex、Kimi Code、ZCode、OpenCode、Pi 适配(各宿主安装状态见 §11 的多宿主入口表)——用一组 `/speccode:*` slash 命令把「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化」这些此前靠人工约定维系的做法,变成可执行原语。
 
-**适用场景**:在同一仓库内**并行开发多个需求**的小团队或个人开发者——当你需要同时跑几个需求、大需求再拆多个子分支并行施工,又不想在「文档放哪」「该从哪个分支切」「PR 谁来开」这些问题上反复纠结时,speccode 提供了一条端到端的默认路径。
+**适用场景**:在同一仓库内**并行开发多个需求**的小团队或个人开发者——当你需要同时跑几个需求、把一个大需求拆成多个一起上线的子变更,又不想在「文档放哪」「该从哪个分支切」「PR 谁来开」这些问题上反复纠结时,speccode 提供了一条端到端的默认路径。
 
-**0.2 起**,speccode 内置了完整的 SDD 方法论(探索 → 文档 → 计划 → 子代理执行 → 评审 → 收尾)与 hooks / memory 能力;分支拓扑为**双层**——普通需求从 trunk 直接切 `<type>/<slug>` 开发分支(git worktree,一步直达),大需求 opt-in 集成分支 + 父实体(见第 3 节)。方法论部分移植自 superpowers(v6.2.0)并自包含在插件内,目标项目**零外部依赖**。
+speccode 内置完整的 SDD 方法论(探索 → 文档 → 计划 → 子代理执行 → 评审 → 收尾)与生命周期 hooks。分支拓扑为**双层**,且对所有需求同一形态:一条 feature 分支检出在自己的 worktree 里、只放一份 tracked 的清单;实现放在从它切出的子变更分支上(第 3 节)。**没有旁路状态文件,会话记忆也已退役**:需求的身份、落点与进度全部只读地派生自分支名、清单、`Speccode-Sub` 提交 trailer 与 `git worktree list`(第 8 节)。引擎刻意很小——PR 工具、hooks、config 原子写与 MCP 前端;其余一切都是普通 git 加文档。方法论部分移植自 superpowers(v6.2.0)并自包含在插件内,目标项目**零外部依赖**。
 
 ## 依赖与前置要求(适用于全文档)
 
 - `git`(核心:worktree / merge / rebase 等全部操作基于 git)
-- `gh` CLI(GitHub remote)或 `glab` CLI(GitLab remote)——用于创建/查询 PR/MR;未安装时 `pr_tool` 自动降级为 `none`,命令会打印等效命令供用户手动执行,不会因缺少 CLI 而失败
+- `gh` CLI(GitHub remote)或 `glab` CLI(GitLab remote)——可选;用于创建/查询 PR/MR;未安装时 `pr_tool` 降级为 `none`(init 会告知),命令会打印等效命令供用户手动执行,不会因缺少 CLI 而失败
 - Node.js **≥ 24**(引擎运行在 Node 之上;纯 ESM、零第三方依赖)
 
 ## 目录
@@ -27,176 +27,176 @@ speccode 是一个面向 coding-agent CLI 的流程编排插件——Claude Code
 5. [文档目录](#5-文档目录)
 6. [`.speccode/` 目录结构](#6-speccode-目录结构)
 7. [hooks](#7-hooks)
-8. [memory](#8-memory)
+8. [清单即簿记](#8-清单即簿记)
 9. [代码智能工具](#9-代码智能工具)
-10. [风险与缓解(R1–R13)](#10-风险与缓解r1r13)
+10. [风险与缓解(R1–R15)](#10-风险与缓解r1r15)
 11. [安装与更新](#11-安装与更新)
 12. [理念](#12-理念)
 13. [未解决问题](#13-未解决问题)
-14. [⚠ 重要警告](#14-⚠-重要警告)
+14. [⚠ 重要警告](#14--重要警告)
 
 ## 2. 命令快速参考表
 
 生命周期:
 
-| 命令 | 作用 | 前置(运行分支) |
+| 命令 | 作用 | 前置条件(在哪个分支上运行) |
 |---|---|---|
-| `/speccode:init` | 初始化/更新:从远端 URL 探测并确认 pr_tool,询问 worktree 目录、可选工作语言与 hooks,写最小 `.speccode/config.json` 标记(config v3) | 任意分支(首次通常在 trunk) |
-| `/speccode:exploring` | 探索需求(不产文档,结论在会话上下文;代码智能工具优先;出口做需求形态确认三岔) | trunk |
-| `/speccode:creating-feature` | **opt-in(大需求)**:从 trunk 切出集成分支并推送,登记父实体 state,建 memory 骨架 | trunk |
-| `/speccode:creating-worktree` | 从 trunk 或集成分支切出开发分支(普通需求唯一入口;worktree_dir 可配置、check-ignore 校验、项目 setup、基线测试) | trunk(普通需求)或集成分支(父实体场景);对 HEAD 无要求 |
-| `/speccode:finishing-worktree` | 完成开发分支并按 `merge_target` 路由合并:集成分支本地 squash 复测合入 / trunk 走 PR(测试门禁;丢弃需逐字 discard) | `<type>/<slug>` 开发分支 |
-| `/speccode:finishing-feature` | **opt-in(大需求)**终局:children 全 completed 门禁 → 集成分支 → trunk 单 PR(阻塞等合并)→ 删父实体 state → 切回 trunk | 集成分支 |
-| `/speccode:status` | 只读总览:所有 active 分支的进度、pending_operation、config 摘要(父实体按 children 实时派生子分支状态) | 任意分支 |
-| `/speccode:reset` | 重置环境:清 state 与 worktree,按字段询问清理 config,询问清理 memory//sdd//brainstorm/(检测到任何 active 分支即拒绝) | 任意分支,且不能有 active 分支 |
+| `/speccode:init` | 初始化/更新:由 remote URL 探测 PR 工具并经用户确认;询问 worktree 目录与可选 hooks;写入最小 `.speccode/config.json`(config v3);先备份已有 config;探测仓库的 squash 合并设置 | 任意分支(首次通常在 trunk) |
+| `/speccode:exploring` | 探索需求(不产出文档;结论留在会话上下文、作为清单素材;优先用代码智能工具;出口做三岔需求形态确认,三种形态都通向 creating-feature) | trunk(其余位置仅警告) |
+| `/speccode:creating-feature` | 所有变更的入口:一条编号 feature 分支(`feature|bugfix|refactor|chore/<8 位十六进制编号>-<标题>`)检出在自己的 worktree 里,带 tracked 的清单(预填 `planned` 子变更行);不推送 | 任意检出(不改变任何既有 HEAD) |
+| `/speccode:creating-worktree` | 新增子变更:从 feature 分支切出 `worktree/<编号>-<标题>`,把清单行翻为 `in_progress`,项目 setup 与基线测试 | 在 feature worktree 内 |
+| `/speccode:testing` | 可选:把 feature 分支与所选在飞子变更真实合并(绝不 squash)进检出在 `<worktree_dir>/test/` 的一次性 `test/<default-branch>`,运行记录下来的测试来源;`--ask`、`--clean` | 子变更 worktree、feature worktree,或选一个 feature |
+| `/speccode:finishing-worktree` | 确认门禁与测试门禁,然后带 `Speccode-Sub` trailer 本地 squash 到 feature 分支,复测,清单行 → `done`,清理;无状态 `--resume`;丢弃需逐字输入 `discard` | 在子变更 worktree 内 |
+| `/speccode:finishing-feature` | 每个 feature 的终局:门禁(每行 `done`/`cancelled`,每个 `done` 行各有 trailer;无待确认记录)→ 归档清单 → 单 PR 到 trunk(阻塞到合并)→ 清理;无状态 `--resume` | 在 feature worktree 内 |
+| `/speccode:status` | 只读、按位置自适应的报告(子变更内 / feature 内 / trunk 总览),派生自 git 与清单,末尾一行 config 摘要;有无引擎输出相同 | 任意位置 |
+| `/speccode:reset` | 重置环境:`worktree_dir` 下有 worktree 时拒绝(测试 worktree 除外);逐字段询问是否清空 config;备份;移除这些 worktree;询问是否清理遗留目录与工件目录 | 无在飞 worktree |
 
-文档流(均落盘即提交):
+文档流(每步落盘即提交):
 
-| 命令 | 作用 | 前置(运行分支) |
+| 命令 | 作用 | 前置条件(在哪个分支上运行) |
 |---|---|---|
-| `/speccode:proposing` | 落地 proposal/design/specs/tasks 四类文档到 `speccode/changes/<slug>/propose/`;出口定层(Tier 1/2/3)写入 proposal.md frontmatter `tier:` 字段;轻档(空 specs delta)可省 design.md/specs/ | `<type>/<slug>` 开发分支 |
-| `/speccode:brainstorming` | 苏格拉底式设计精化,设计落 `brainstorm/` 并回写 propose/ 保持一致 | `<type>/<slug>` 开发分支 |
-| `/speccode:writing-plans` | 详细实现计划(brainstorm/ 优先,propose/ 兜底),落 `plan/` | `<type>/<slug>` 开发分支 |
-| `/speccode:applying` | Tier 1 变更的手动执行:按 tasks.md 逐条实现(无 plan),勾选回填 + 簿记 commit,完成后必经 code review | `<type>/<slug>` 开发分支 |
-| `/speccode:syncing` | 增量变更合并进 `speccode/spec/` 主规格(brainstorm 残余吸收,幂等) | `<type>/<slug>` 开发分支 |
-| `/speccode:archiving` | 归档:changes/<slug>/ 移入 `speccode/archive/<YYYY-MM-DD>-<slug>/` | `<type>/<slug>` 开发分支 |
-
-知识:
-
-| 命令 | 作用 | 前置(运行分支) |
-|---|---|---|
-| `/speccode:distilling-knowledge` | 从 spec/(全量读——新鲜度锚点)+ archive/(**增量**,经 `knowledge/_distilled.meta.json` 追踪)蒸馏 knowledge/ 各 topic;蒸馏块以能力为键、每次运行 upsert,且逐块对照当前 spec 做新鲜度审查;人工闸门后落盘,落盘即提交 | chore/knowledge-* worktree 分支(creating-worktree 统一入口、finishing-worktree 统一收尾)|
-| `/speccode:recording-knowledge` | 知识直接记录进 hand-written 段(适配判断:过程知识收录,业务知识建议进外部 RAG;草稿 → 人工闸门 → 经 `replace-hand` 原子整写,distilled 块逐字节保留;每次运行同时整理该 topic 既有 hand-written 段),落盘即提交 | chore/knowledge-* worktree 分支(统一入口/收尾)|
+| `/speccode:proposing` | 落地四类文档(proposal/design/specs/tasks)到 `speccode/changes/<slug>/propose/`;出口定层(Tier 1/2/3),写进 proposal.md frontmatter 的 `tier:` 字段;轻档(空 specs delta)可省略 design.md/specs/ | 子变更分支 |
+| `/speccode:brainstorming` | 苏格拉底式设计打磨;设计落在 `brainstorm/`,并回写 propose/ 保持一致 | 子变更分支 |
+| `/speccode:writing-plans` | 详细实现计划(先看 brainstorm/,propose/ 兜底),落在 `plan/` | 子变更分支 |
+| `/speccode:applying` | Tier 1 变更的手动执行器:按 tasks.md 逐条实现(无计划),勾选 + 簿记提交,必经代码评审 | 子变更分支 |
+| `/speccode:syncing` | 把 spec delta 并入 `speccode/spec/` 主规格(吸收 brainstorm 残余;幂等) | 子变更分支 |
+| `/speccode:archiving` | 归档:把 changes/<slug>/ 移到 `speccode/archive/<YYYY-MM-DD>-<slug>/` | 子变更分支 |
 
 方法论:
 
-| 命令 | 作用 | 前置(运行分支) |
+| 命令 | 作用 | 前置条件(在哪个分支上运行) |
 |---|---|---|
-| `/speccode:subagent-driven-development` | 每任务派发全新子代理 + 双重审查 + 整支终审;ledger 恢复 | `<type>/<slug>` 开发分支 |
-| `/speccode:executing-plans` | 本会话分批执行计划,带人工检查点 | `<type>/<slug>` 开发分支 |
-| `/speccode:dispatching-parallel-agents` | 并发子代理工作流(独立失败域) | `<type>/<slug>` 开发分支 |
-| `/speccode:test-driven-development` | RED-GREEN-REFACTOR 循环(含铁律与反模式表) | `<type>/<slug>` 开发分支 |
-| `/speccode:systematic-debugging` | 4 阶段根因过程 + 防御纵深 + 条件等待技巧 | `<type>/<slug>` 开发分支 |
-| `/speccode:requesting-code-review` | 派发审查子代理(规格合规 + 代码质量) | `<type>/<slug>` 开发分支 |
-| `/speccode:receiving-code-review` | 技术化处理评审反馈(不表演式同意) | `<type>/<slug>` 开发分支 |
-| `/speccode:verification-before-completion` | 证据先于断言:宣布完成前必须跑验证 | `<type>/<slug>` 开发分支 |
+| `/speccode:subagent-driven-development` | 每个任务派发一个全新子代理 + 双重审查 + 全队终审;账本恢复 | 子变更分支(使用计划) |
+| `/speccode:executing-plans` | 在本会话内分批执行计划,带人工检查点 | 子变更分支(使用计划) |
+| `/speccode:dispatching-parallel-agents` | 并发子代理工作流(独立失败域) | — |
+| `/speccode:test-driven-development` | RED-GREEN-REFACTOR 循环(含铁律与反模式表) | — |
+| `/speccode:systematic-debugging` | 四阶段根因流程 + 纵深防御 + 条件等待技巧 | — |
+| `/speccode:requesting-code-review` | 派发审查子代理(规格符合性 + 代码质量) | — |
+| `/speccode:receiving-code-review` | 技术化处理评审反馈(不做表演性认同) | — |
+| `/speccode:verification-before-completion` | 证据先于断言:宣称完成前必须先运行验证 | — |
 
 ## 3. 双层分支拓扑图
 
 ```
-origin/<trunk> (主干;spec 文档 tracked)
+origin/<trunk>(trunk;规格文档与归档 tracked;名称运行时解析、从不存储)
    │
-   │  /speccode:creating-worktree(普通需求直达;基点 = trunk,可并行多个)
-   ├──────────────┬──────────────┐
-   ▼              ▼              ▼
-feature/a       feature/b      feature/c   ← 开发分支 <type>/<slug>(无 worktree- 前缀)
-   │  文档流(proposing→brainstorming→writing-plans→applying→…→syncing→archiving)在此层进行
-   └── /speccode:finishing-worktree(merge_target=trunk:测试门禁 + PR)合并回 trunk ──┘
-   │
+   │  /speccode:creating-feature(每个需求;各一个 feature worktree,可多个并行)
    ▼
-origin/<trunk>  (普通需求落地,开发分支保留作历史)
-
-- - - - - 大需求 opt-in 路径(仅当 exploring 出口形态确认判定为大需求)- - - - -
+feature/<id>-checkout        ← 检出在自己 worktree 里的 feature 分支(<worktree_dir>/feature/<id>-checkout);只放清单
+   │                           speccode/features/<id>-checkout/feature.md(概要 · 约定 · 子变更状态表 · 变更记录)
    │
-   │  /speccode:creating-feature(从 trunk 建集成分支,登记父实体 state)
+   │  /speccode:creating-worktree(从 feature 分支切出;子变更可并行或串行)
+   ├──────────────────────────────┬──────────────────────────────┐
+   ▼                              ▼                              ▼
+worktree/<id>-cart          worktree/<id>-payment          worktree/<id>-search    ← 子变更分支,各在自己的 worktree 里
+   │  文档流(proposing → brainstorming → writing-plans → applying → … → syncing → archiving)
+   │  与实现都在这一层
+   └── /speccode:finishing-worktree:确认门禁 + 测试门禁 → 本地 squash + Speccode-Sub trailer → 清单行 done
+   │       (它之前可选:/speccode:testing 把子变更真实合并进一次性 test/<default-branch>)
    ▼
-feature/big-rework  (集成分支;父实体 kind:integration,children 仅登记 slug)
+feature/<id>-checkout        (feature 头前进;一行只在它的 Speccode-Sub trailer 落在这条分支上后才算已落地)
    │
-   │  /speccode:creating-worktree(基点 = 集成 head;并行/串行多个子分支)
-   ├──────────────┬──────────────┐
-   ▼              ▼              ▼
-feature/s1      feature/s2     feature/s3   (子分支;merge_target = 集成分支)
-   │  文档流同上,在各子分支进行
-   └── /speccode:finishing-worktree(merge_target=集成:本地 squash + 复测)──────┘
-   │
+   │  /speccode:finishing-feature(门禁 → 归档清单 → 单 PR → trunk)
    ▼
-feature/big-rework  (集成 head 前进;children 状态由各子分支 state 派生)
-   │
-   │  /speccode:finishing-feature(children 全 completed 门禁;单 PR → trunk)
-   ▼
-origin/<trunk>  (大需求一次落地)
+origin/<trunk>               (整个需求一次 PR 落地;feature 分支留作历史)
 ```
 
 要点:
 
-- **trunk**:主干分支(名称经 `default-branch` verb 运行时解析,不存 config),spec 文档 tracked。
-- **`<type>/<slug>` 开发分支**:普通需求从 trunk 切出(通过 `git worktree add`,多个可并行),无 `worktree-` 前缀;大需求场景从集成分支切出,`merge_target` 指向集成分支。
-- **集成分支(opt-in 大需求)**:由 `/speccode:creating-feature` 从 trunk 建立,登记父实体 state(`kind:"integration"`);`children` 仅登记子 slug(纯身份),状态实时派生自各子分支 state;终局由 `/speccode:finishing-feature` 一次 PR 上 trunk。
-- **拓扑只有两层**:普通需求 trunk ↔ 开发分支直达;集成分支是大需求的 opt-in 聚合层,不构成默认必经层。`speccode/` 文档在所有分支 tracked,随 PR 链路上 trunk。
+- **trunk**:主干分支(名称运行时经 `default-branch` verb 解析:`origin/HEAD` → 本地 `main` → 本地 `master` → `"main"`),规格文档 tracked。
+- **feature 分支** `<type>/<8 位编号>-<标题>`(`type` ∈ `feature`、`bugfix`、`refactor`、`chore`):由 `/speccode:creating-feature` 创建为 `worktree_dir` 下的 worktree,只放清单文档。feature 永不放实现;主仓检出的 HEAD 永不被占用——这正是多个需求能并行的基础。
+- **子变更分支** `worktree/<编号>-<标题>`:由 `/speccode:creating-worktree` 从 feature 分支切出;父 feature 由名字里的编号表达。单子变更沿用 feature 的标题。
+- **没有注册表**:feature 的身份就是带清单的分支;子变更的身份就是清单「子变更状态表」里的那一行;「已落地」意味着 feature 分支上有 `Speccode-Sub: <分支>` trailer。worktree 归属按路径判定(在 `worktree_dir` 下),从不按分支名前缀。本设计之前的不带编号 `<type>/<slug>` 分支仍被当作旧式集成分支接受,直到在飞的那些收尾。
+- **`speccode/` 文档在所有分支 tracked**,随 PR 链路上 trunk。
 
 ## 4. 开发流程
 
-从需求到交付的默认路径(普通需求直达;大需求 opt-in 走集成分支):
+从需求到交付的默认路径——对每个 feature 都一样:
 
-1. `/speccode:exploring` —— 在 trunk 上探索需求,结论留在会话上下文(写按 topic 分文件的 `_exploring/<topic>` memory);出口做**需求形态确认**三岔:单普通需求 / 多个独立普通需求 / 大需求(集成)。
-2. (仅大需求 opt-in)`/speccode:creating-feature` —— 从 trunk 切出集成分支,登记父实体 state;普通需求跳过本步。
-3. `/speccode:creating-worktree` —— 普通需求从 trunk、大需求从集成分支切出开发分支,跑基线测试。
-4. `/speccode:proposing` —— 落地 proposal/design/specs/tasks 四类文档;出口为变更定层(Tier 1 极小 / Tier 2 中小型 / Tier 3 复杂,写入 proposal.md frontmatter `tier:` 字段)并路由后续链路;轻档(空 specs delta)可省 design.md/specs/。
-5. (Tier 3)`/speccode:brainstorming` —— 设计精化并回写 propose/。
+1. `/speccode:exploring` —— 在 trunk 上探索需求;结论留在会话上下文,作为清单素材交接;出口做**需求形态确认**,三种结果:单普通需求 / 多个独立普通需求 / 大需求(一个 feature、多个子变更)。三种都通向下一步。
+2. `/speccode:creating-feature` —— 创建 feature worktree 与清单(预填子变更的 `planned` 行)。
+3. `/speccode:creating-worktree` —— 在 feature worktree 内切出子变更分支;跑基线测试。
+4. `/speccode:proposing` —— 落地四类文档:proposal/design/specs/tasks;出口给变更定层(Tier 1 极小 / Tier 2 中小 / Tier 3 复杂,写进 proposal.md frontmatter 的 `tier:` 字段)以路由后续链路;轻档(空 specs delta)可省略 design.md/specs/。
+5. (Tier 3)`/speccode:brainstorming` —— 打磨设计并回写 propose/。
 6. (Tier 2/3)`/speccode:writing-plans` —— 产出详细实现计划。
-7. `/speccode:applying`(Tier 1:按 tasks.md 逐条手动实现)或 `/speccode:subagent-driven-development` / `/speccode:executing-plans` —— 执行(过程内含 `/speccode:dispatching-parallel-agents`、`/speccode:systematic-debugging`、`/speccode:verification-before-completion`、`/speccode:test-driven-development` 等方法论命令按需调用)。
-8. `/speccode:requesting-code-review` —— 派发审查子代理;反馈用 `/speccode:receiving-code-review` 处理。
-9. `/speccode:syncing` —— delta 合并进主规格。
+7. `/speccode:applying`(Tier 1:按 tasks.md 逐条手动实现)或 `/speccode:subagent-driven-development` / `/speccode:executing-plans` —— 执行(方法论命令如 `/speccode:dispatching-parallel-agents`、`/speccode:systematic-debugging`、`/speccode:verification-before-completion`、`/speccode:test-driven-development` 按需随时调用)。
+8. `/speccode:requesting-code-review` —— 派发审查子代理;用 `/speccode:receiving-code-review` 处理反馈。
+9. `/speccode:syncing` —— 把 delta 并入主规格。
 10. `/speccode:archiving` —— 归档 changes/<slug>/。
-11. `/speccode:finishing-worktree` —— 按 `merge_target` 路由:普通需求 PR → trunk;大需求子分支本地 squash 汇入集成分支。
-12. (仅大需求 opt-in)`/speccode:finishing-feature` —— children 全 completed 后,集成分支 → trunk 单 PR,阻塞等合并,删父实体 state,切回 trunk;普通需求无此步。
+11. (可选)`/speccode:testing` —— 把 feature 分支与所选在飞子变更真实合并进一次性测试分支,在那里运行记录下来的测试来源。
+12. `/speccode:finishing-worktree` —— 确认门禁(没有带本子变更标签的待确认记录)、测试门禁、带 `Speccode-Sub` trailer 本地 squash 到 feature 分支、复测、清单行 → `done`、清理子变更 worktree。
+13. `/speccode:finishing-feature` —— 所有行都 `done` 或 `cancelled`(每个 `done` 行各有 trailer)且无待确认记录后:把清单归档到 `speccode/archive/<日期>-<slug>-feature/`,从 feature 分支开唯一的 PR → trunk(阻塞到合并),清理 feature worktree。主仓检出全程停在 trunk。
 
 ## 5. 文档目录
 
-speccode 的 spec 文档统一放在仓库的 `speccode/` 目录,**在所有分支 tracked**,随 PR 链路上 trunk:
+speccode 的规格文档放在仓库的 `speccode/` 目录,**所有分支 tracked**,随 PR 链路上 trunk:
 
 ```
 speccode/
+├── features/<slug>/feature.md   # feature 清单(creating-feature 创建;finishing-feature 归档)
 ├── changes/<slug>/          # 进行中的需求文档
-│   ├── propose/             # proposal.md / design.md / specs/ / tasks.md(proposing 产出;轻档时 design.md/specs/ 可省)
-│   ├── brainstorm/          # 设计精化文档(brainstorming 产出)
+│   ├── propose/             # proposal.md / design.md / specs/ / tasks.md(proposing 产出;轻档可省略 design.md/specs/)
+│   ├── brainstorm/          # 设计打磨文档(brainstorming 产出)
 │   └── plan/                # 实现计划(writing-plans 产出)
-├── spec/<capability>/       # 主规格(syncing 合并 delta 后的落地处)
-├── archive/<YYYY-MM-DD>-<slug>/   # 归档(archiving 整体移动,不删除)
-└── knowledge/               # 知识集(distilling-knowledge / recording-knowledge 产出)
-    ├── _index.md            # 检索索引:标题 + 文件 + 一句话摘要,按需重建
-    ├── _distilled.meta.json # 蒸馏消费 sidecar:已消费归档包(增量读追踪)
-    └── development/         # architecture.md / standards.md / environment.md / integrations.md / pitfalls.md / security.md
+├── spec/<capability>/       # 主规格(syncing 并入 delta 的地方)
+└── archive/<YYYY-MM-DD>-<slug>/   # 归档(archiving 整目录移动,从不删除)
 ```
 
 约定:
 
-- **落盘即 commit**:proposing / brainstorming / writing-plans / applying(逐条簿记 commit)/ syncing / archiving / distilling-knowledge / recording-knowledge 每一步产出文档后立即提交,文档历史与代码历史同分支同行。
-- **同 feature 多轮重建不冲突**:changes/<slug>/ 归档后目录释放,同一 slug 可再次 proposing 开新一轮;未归档重建时 proposing 会询问「续写 / 先归档 / 取消」。
-- **知识集:以能力为键的当前态快照**:`knowledge/` 下每个 topic 文件混合两类内容。`distilling-knowledge` 把 `spec/`(全量读——新鲜度锚点)与 `archive/`(**增量**,经 `knowledge/_distilled.meta.json` 追踪,纯为读成本控制)蒸馏为**蒸馏块(distilled blocks)**,用 `<!-- distilled-from: cap/<slug> --> ... <!-- /distilled -->` 标记包裹:键是能力 slug,每文件唯一,每次运行 upsert——后蒸覆盖先蒸,退役知识经闸门附理由删除(不留墓碑;历史在 `archive/` 与 CHANGELOG 里),且每次运行都把既有蒸馏块对照当前 spec 做新鲜度审查。`recording-knowledge` 在这些标记之外写入并整理自由格式的**手写(hand-written)**内容(replace-hand 模式:每次写入整建整个手写区,distilled 块逐字节存活;整理动作——合并/删除——附理由,裁决权归当下用户而非 spec)。两类写入都产出规范布局:手写在前,蒸馏块在后。知识集只策展 SDD 过程知识(`development/*`;pitfalls 兼收评审中反复出现的问题模式与团队评审共识)。业务知识交由外部 RAG 系统:`recording-knowledge` 写入前做适配判断(建议而非硬拦),`distilling-knowledge` 对范围外 topic 的蒸馏块经同一人工闸门日落,hand-written 段逐字节保留。旧 `promoted-from` 时代的 marker 不再被解析为块边界——其字节按普通手写文本对待,逐字节保留并在蒸馏闸门中提示人工清理。
+- **落盘即提交**:proposing / brainstorming / writing-plans / applying(逐条簿记提交)/ syncing / archiving 各自在产出文档后立即提交,文档历史与代码历史留在同一条分支上一起走。
+- **同一 feature 多轮重建不冲突**:changes/<slug>/ 一旦归档,目录即释放,同一 slug 可以经 proposing 再开新一轮;未归档就重建时,proposing 会问「继续 / 先归档 / 取消」。
+- **清单即簿记**(第 8 节):子变更行、变更记录与确认门禁只在 feature 分支上编辑,提交带路径限定。
+- **speccode 不保存项目知识**:仓内知识库已退役;过程知识放进你的指令文件(AGENTS.md / CLAUDE.md)或外部记忆组件。业务知识交给外部 RAG 系统。
 
-> 插件侧辅助资源:`references/` 内含 visual-companion(brainstorming 的可视化伴侣,见 `references/visual-companion.md`)、评审提示与调试方法论等,随插件源码跟踪。
+> 插件侧辅助资源:`references/` 含 visual companion(brainstorming 的可视化伙伴,见 `references/visual-companion.md`)、评审提示与调试方法论;全部随插件源码跟踪。
 
 ## 6. `.speccode/` 目录结构
 
 ```
 .speccode/
-├── config.json                          # config 标记(config v3),init / reset 整体写入;creating-worktree 可回写 worktree_dir
-├── config.json.bak.<timestamp>          # init 幂等 / reset 流程改写 config 前的显式备份(backup-config verb)
-├── state/branches/<type>__<slug>.json   # 动态状态,按分支隔离
-├── memory/                              # 记忆目录:保留 trunk 级键(_exploring__<topic>.md / _knowledge.md)与无 worktree 分支的记忆;已登记分支的记忆位于 <worktree>/.speccode/memory/(自忽略 .gitignore)
-└── sdd/                                 # SDD 执行工件:task brief / review 包 / ledger(自忽略 .gitignore)
+├── config.json                          # 配置(config v3),由 init / reset 经 write-config verb 写入
+├── config.json.bak.<timestamp>          # init / reset 改写 config 前的显式备份(backup-config verb;只保留最新 5 份)
+├── sdd/                                 # SDD 执行工件:任务简报 / 审查包 / 账本(经 .gitignore 自忽略)
+└── brainstorm/                          # brainstorming 的 visual companion 工件
 ```
 
-- **`config.json`**:全局静态配置——**config v3 是标记,不是环境登记簿**:必填字段为 `version`(=3)与 `initialized_at`;`init` 另写入 `pr_tool`(从远端 URL 探测、经用户确认)与 `worktree_dir`(默认 `.speccode/worktrees`);`hooks` 与 `language` 仅在用户配置时存在。`trunk` / `remote` / 代码智能工具登记为**历史已删除**(退役)字段:旧代 config 遗留的这类键按普通未知键对待——读取容忍、不消费——下次 init 整体重写 config 时自然消失。主干名称经 `default-branch` verb 运行时解析(`origin/HEAD` → 本地 `main` → 本地 `master` → 兜底 `"main"`),不存 config。整体写入只发生在 `/speccode:init`(全新或幂等)与 `/speccode:reset`;此外 `/speccode:creating-worktree` 在 config 缺少 `worktree_dir` 时会询问存放目录,并经 `write-config` 把该字段回写进 config(读当前 config → 加字段 → 整体写回)。**备份不是 `write-config` 的自动行为**:`config.json.bak.<timestamp>` 由 init 幂等流程与 reset 流程在改写前显式调用 `backup-config` 生成,creating-worktree 的单字段回写不产生备份。备份有轮转:每次新备份只保留最新 5 份 `config.json.bak.*` 同前缀文件(`BACKUP_KEEP` 常量;仅触碰该前缀,绝不动其他文件)。
-- **`state/branches/`**:每条 active 分支一个独立文件(`<type>__<slug>.json`,双下划线分隔 type 与 slug),记录该分支状态(`pending | in_progress | pr_open | completed`)与挂起的 `pending_operation`(供 `--resume` 续跑);父实体(`kind:"integration"`)另存 children 清单(仅子 slug,纯身份),子分支状态实时派生、不存储于父实体。多分支并行各写各的文件,无需加锁。
-- **`memory/`**:会话记忆(见第 8 节)——主仓目录存放保留 trunk 级键与无 worktree 分支的记忆,已登记分支的记忆位于其自己的 worktree 之内;各目录均由插件自写 `.gitignore`(内容 `*`)对 `git status` 隐身、免于 `git clean -fd`。
-- **`sdd/`**:SDD 执行工件,归属**当前 worktree 根**(而非主仓根),随 `git worktree remove` 一并清理;同样自忽略。
-- 所有对 `config.json` 与 `state/branches/*.json` 的写入均采用「写临时文件 + rename 覆盖」的原子策略,避免进程中断导致半写状态;memory 文本写入同策。
+- **`config.json`**:全局静态配置——**config v3 是一个标记,不是环境登记表**:必填字段为 `version`(=3)与 `initialized_at`;`init` 另写入 `pr_tool`(由 remote URL 探测、经用户确认)与 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根);`hooks` 只在用户配置时存在。`trunk` / `remote` / 代码智能工具登记 / `language` 是**退役**(历史已删除)字段:旧配置残留的键就是普通未知键——读取时容忍、从不消费——下次 init 整体重写时自然消失。主干名运行时经 `default-branch` verb 解析,从不存进 config。命令直接从 config 读 `worktree_dir` 并套用同一缺省,有无引擎都一样;相对的 `worktree_dir` 按仓库根解析,所以每个命令传路径给 git 时都以 `git -C <主仓根>` 锚定。
+- **`sdd/`**:SDD 执行工件,属于**当前 worktree 根**(不是主仓根),随 `git worktree remove` 一起清理;同样自忽略。
+- **`brainstorm/`**:visual companion 工件;`reset` 时按询问清理。
+- **改造前遗留的 `state/` 与 `memory/` 目录**无人读取;`reset` 会询问是否删除。
+- 引擎每次写 `config.json` 都用「写临时文件 + rename 覆盖」的原子策略,避免进程被打断时出现半截状态。**备份不是 `write-config` 的自动行为**:`config.json.bak.<timestamp>` 由 init 与 reset 流程在改写前显式调用 `backup-config` 产生;备份会轮转——每次新备份只保留同前缀 `config.json.bak.*` 最新的 5 份(只按前缀匹配,绝不动其他文件)。config 的整体重写只发生在 `init`(全新或幂等)与 `reset`。没有引擎时,命令用 `cp` 做同样的备份,并手写或手改 config(原子策略的唯一例外,见 §11)。
 
 ## 7. hooks
 
 config 的 `hooks` 字段把固定的生命周期事件映射到 shell 命令,在对应节点由命令经 `run-hook` verb 触发。
 
-**14 个固定事件**(枚举封闭,未知事件名会被拒绝):
+**16 个固定事件**(枚举封闭,未知事件名不运行——返回 `ok: true` 并带 `warning`):
 
-`onExplored` / `onFeatureCreated` / `onWorktreeCreated` / `onProposed` / `onBrainstormed` / `onPlanned` / `onTaskCompleted` / `onCodeReviewRequested` / `onCodeReviewCompleted` / `onWorktreeFinished` / `onFeatureFinished` / `onPrOpened` / `onSynced` / `onArchived`
+| 事件 | 触发者 |
+|---|---|
+| `onExplored` | exploring |
+| `onFeatureCreated` | creating-feature |
+| `onWorktreeCreated` | creating-worktree |
+| `onProposed` | proposing |
+| `onBrainstormed` | brainstorming |
+| `onPlanned` | writing-plans |
+| `onTaskCompleted` | applying(每条 tasks.md 条目)、subagent-driven-development / executing-plans(每个任务) |
+| `onCodeReviewRequested` | requesting-code-review |
+| `onCodeReviewCompleted` | receiving-code-review |
+| `onTestMerged` | testing(真实合并完成后) |
+| `onTested` | testing(每个测试来源出结果) |
+| `onWorktreeFinished` | finishing-worktree |
+| `onPrOpened` | finishing-feature |
+| `onFeatureFinished` | finishing-feature |
+| `onSynced` | syncing |
+| `onArchived` | archiving |
 
-**payload**:hook 命令从 **stdin 读单行 JSON**,字段为 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command`,以及按可得性附加的 `feature_branch` / `worktree_branch` / `pr_number` / `task`。
+**payload**:hook 命令从 **stdin 读单行 JSON**,字段为 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command`,以及按可得性附加的 `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result`(`pr_number` 只随 PR 出现——finishing-feature)。
 
-**失败语义:warn-only**。单个 hook 30 秒超时;无论 hook 不存在、超时、非零退出还是抛错,`run-hook` 永远 exit 0,错误折叠进返回 JSON 的 `hook` 字段——**hook 永远不能打断主命令**。
+**失败语义:只警告(warn-only)**。每个 hook 超时 30 秒;hook 缺失、超时、非零退出或抛错,`run-hook` 都恒为 exit 0,错误折叠进返回 JSON 的 `hook` 字段——**hook 永远不能打断主命令**。没有引擎时,hooks 静默跳过。
 
-**用途示例**(IM 通知 stub):
+**用法示例**(IM 通知桩):
 
 ```json
 "hooks": {
@@ -205,79 +205,131 @@ config 的 `hooks` 字段把固定的生命周期事件映射到 shell 命令,�
 }
 ```
 
-**威胁模型**:hook 以 `sh -c` 在当前用户的完整权限下执行,其安全性论证见 R11。
+**威胁模型**:hook 经 `sh -c` 执行,拥有当前用户的全部权限;安全层面的理由见 R11。
 
-**内置工具输入清洗器**:插件自带 PreToolUse hook(`hooks/hooks.json`),在 AskUserQuestion
-对话框渲染前剥离其 tool_input 中的游离 CR(U+000D)——部分模型后端会在 tool_use 参数里注入
-CR 导致提问乱码。清洗逻辑位于 `lib/sanitize.mjs`(纯函数、有单测);hook 壳为 fail-open:
-任何错误都原样放行输入,绝不阻断交互。
+**内置的工具输入清洗器**:插件自带一个 PreToolUse hook(`hooks/hooks.json`),
+在对话框渲染前剥离 `AskUserQuestion` 工具输入里多余的回车(U+000D)——
+某些模型后端会往 `tool_use` 参数里注入回车,把问题文本弄乱。
+清洗逻辑在 `lib/sanitize.mjs`(纯函数,有单测);
+hook shell 是 fail-open:任何错误都把原始输入原样放行。
 
-## 8. memory
+## 8. 清单即簿记
 
-speccode 为每个 feature 维护一份跨会话记忆:`.speccode/memory/<type>__<slug>.md`,以分支为键,归属目录跟随该分支的 worktree。
+speccode 不保存状态文件;会话记忆已退役。命令需要的关于需求身份与进度的一切,都派生自 git 和每个 feature 一份 tracked 文档:清单 `speccode/features/<slug>/feature.md`,由 `/speccode:creating-feature` 创建,只在 feature 分支上编辑(提交带路径限定),由 `/speccode:finishing-feature` 归档到 `speccode/archive/<日期>-<slug>-feature/`。
 
-- **worktree 归属,state 驱动**:已登记分支的 state 携带其 worktree,该分支的记忆就存放在 worktree 之内(`<worktree>/.speccode/memory/`)。保留的 trunk 级键——`_knowledge`(知识命令维护摘要)与按 topic 分文件的 `_exploring/<topic>`(每个 topic 一个文件;分期需求用 `<主题>-p1` 这类共同前缀)——以及一切没有 worktree 的分支,没有 worktree 归属,存放在**主仓根**的 `.speccode/memory/`(与 config/state 同目录;父实体记忆同在此)。每个归属目录均由插件自写 `.gitignore`(内容 `*`)自忽略,不污染 `git status`。
-- **记忆随 worktree 消亡,收尾摘要绕行消亡中的记忆**:`git worktree remove` 会把分支记忆一并带走;finishing-worktree 在 remove 之前先显式清理(`purge-memory`——可审计、幂等,而非静默消亡),完成摘要直接呈现在命令的最终报告里,不写入正在消亡的记忆;只有「保留 worktree」与「PR+不等待」路径会留下记忆,供后续 `--resume` 续读。
-- **承接是 create-then-move 事务**:探索结论先诞生在主仓的 trunk 级目录;creating-worktree(普通需求/子需求)与 creating-feature(大需求父 topic)在 slug 命中时经原子 rename 把 topic 整文件迁入 feature 记忆——一次整文件移动,拒绝覆盖既有目标(绝不合并、绝不覆写;跨设备降级为先原子落盘再删源,读端永远看不到半截文件)。knowledge 系列命令经 creating-worktree 统一入口在 `chore/knowledge-*` worktree 分支上运行、经 finishing-worktree 统一收尾,其维护摘要仍写入主仓的 `memory/_knowledge.md`。
-- **命令入口读、出口写**:SDD 各命令开始时读本 feature 的 memory 恢复上下文,结束时把结论/决定/待办写回。
-- **长会话主动书写三判据**:① 一个阶段完成(如 propose 落盘、计划评审通过);② 上下文显著增长(关键决策增多);③ 经历 compact / 会话恢复后——命中任一即应主动写 memory,而不是等命令出口。
+- **段落**:概要(目标、动机、范围、不做——exploring 的交接)、约定(仓库专属约定,如测试来源与测试命令)、**子变更状态表**、留给 proposing 的细节、**变更记录**。
+- **子变更状态表**:每个子变更一行——标题、分支、依赖、状态、说明。行状态为 `planned | in_progress | testing | done | cancelled`;`creating-worktree` 把 `planned` 行翻为 `in_progress` 并填上分支名,`testing` 翻为 `testing`,`finishing-worktree` 在子变更落地时翻为 `done`。
+- **变更记录与确认门禁**:变更记录是带日期的列表条目;括号标签 `(<子变更>)` 把它归属到子变更,无标签即 feature 级。未勾选的 `- [ ]` 条目是待确认裁决——确认后改 `- [x]`,驳回则改 `- [x]` 并以「已驳回:」开头、保留。`finishing-worktree` 对带有本子变更标签的待确认记录拒绝落地;`finishing-feature` 对任何待确认记录拒绝收尾。命令绝不代用户改清单里的记录。
+- **落地 = 一个 trailer**:`finishing-worktree` 把子变更 squash 到 feature 分支,提交带 trailer `Speccode-Sub: <子变更分支>`;「已落地」只认这个 trailer(`git log --grep='^Speccode-Sub: <分支>$'`,行首行尾锚定),从不看祖先关系(squash 会丢掉它)。清单行是它的派生视图;不一致时报告,绝不自动修复。
+- **`status` 只读派生一切**:在子变更内报告该子变更的阶段;在 feature 内报告行进度、清单与 trailer 的一致性、待确认记录、子变更 worktree 与测试分支;在 trunk 上列在飞的 feature(带清单、且名字不出现在任何清单分支列里的分支——单子变更沿用 feature 标题,因此带着一份清单副本),并单独标出不属于任何 feature 的 `worktree_dir` 下 worktree。
+- **无状态续跑**:`finishing-worktree --resume` 与 `finishing-feature --resume` 每次都从 trailer、清单行与 PR 状态重新推导进度;不存在挂起操作字段。
 
 ## 9. 代码智能工具
 
-代码智能工具(代码图谱 / 索引类 MCP 与 CLI)仍是 `/speccode:exploring`、`/speccode:proposing`、`/speccode:brainstorming` 的**优先咨询对象**——但插件不再管理它们。曾经的 init 期探测与登记流程——扫描已装插件、MCP 配置、CLI 与项目目录,确认后把清单登记进 config——已于 **2026-10** 随 config 瘦身一并**退役**。咨询改为**基于会话可见性**:命令直接使用当前会话实际可见的代码智能工具,工具缺失或调用失败时回退常规代码阅读、永不报错——代码智能工具是增强,不是依赖;相关内容不写入也不读取 config。
+代码智能工具(代码图 / 索引类 MCP server 与 CLI)仍是 `/speccode:exploring`、`/speccode:proposing`、`/speccode:brainstorming` **优先咨询的助手**——但插件不管理它们。此前的 init 期探测与登记流程——探测已装插件、MCP 配置、CLI 与项目目录,再把确认后的清单登记进 config——已于 2026-10 随 config 瘦身**退役**。咨询**以会话可见性为准**:命令使用当前会话实际暴露的代码智能工具,工具缺失或调用失败时回退普通读码、绝不报错——代码智能是增强,不是依赖,不向 config 写入也不从 config 读取任何相关内容。
 
-退役探测机器的幸存部分是环境无关的 worktree 选址:`lib/detect.mjs` 仍负责 worktree 目录解析(config `worktree_dir`,缺省回落 `.speccode/worktrees`)与 creating-worktree 依赖的 gitignore 校验——三岔判定:仓库外目录永不被 git 跟踪(`outside`,不调用 git);仓库内目录经 `git check-ignore` 查询(带尾斜杠按目录语义判定),归入已忽略 / 未忽略两岔。
+退役的探测机制没有留下任何残余:每个需要 worktree 目录的命令都直接从 config 读(`worktree_dir`,缺省 `.speccode/worktrees`)——有无引擎同一规则——`init` / `creating-feature` 在它位于仓库内且未被忽略时建议把它加入 `.gitignore`。
 
-## 10. 风险与缓解(R1–R13)
+## 10. 风险与缓解(R1–R15)
 
-> 编号沿用历史风险表:R1 / R7 / R10 随 v0.1 四层拓扑(标的分支层 + 临时收尾分支)一并废止,详见 [CHANGELOG.md](../CHANGELOG.md);其余保留并更新到新命令名。
+> 编号沿用历史风险表:R1 / R7 / R10 随 v0.1 的四层拓扑(里程碑分支层 + 临时收尾分支)一起退役,见 [CHANGELOG.md](../CHANGELOG.md);R2 / R9 / R12 随状态文件一起退役。退役条目保留编号,交叉引用保持稳定;其余条目按现行命令持续更新。
 
-- **R2 — ancestor 判定在 cherry-pick 跨 feature 场景下会误判** → 对账采用**路径识别**(worktree_dir 之下 + state 登记),不做 ancestry 判定,该误判面不存在。
-- **R3 — init 逐字段幂等时用户可能误改 `pr_tool` 等字段** → 缓解:每个变化字段确认时 MUST 显示 `[旧值] → [新值]` diff,只有用户选择「改用新值」后才写入。
-- **R4 — `.speccode/` 不在 `.gitignore`,`git clean -fdx` 会丢配置** → 缓解:在 init 提示与本 README 中明确警告;不在命令层面强制保护(与「插件不改 `.gitignore`、不越权改写用户 git 机制」的原则一致)。见第 14 节的重要警告。
-- **R5 — 阻塞等 PR 合并默认 30 分钟超时,长 PR review 可能不够** → 缓解:超时是软限制,挂起态写入 `pending_operation`,`--resume` 允许后续续跑,不会永久卡死命令。
-- **R6 — worktree 目录可配置,默认 `.speccode/worktrees`** → 缓解:`.speccode/` 本身是 untracked 的运行时数据域,git 不会误扫为待提交内容;init 时可通过 config `worktree_dir` 覆盖默认值,`creating-worktree` 建目录前做 check-ignore 校验。
-- **R8 — 跨平台(Windows / macOS / Linux)路径与命令差异** → 缓解:实现以 macOS / Linux 为主,Windows 支持不在目标范围内;命令实现尽量依赖 `git` / `gh` / `glab` 自身的跨平台行为,不在 shell 层做平台判断。
-- **R9 — `pr_open` 的分支依赖对账推进** → 缓解:`creating-worktree` / `finishing-worktree` / `finishing-feature` / `status` 入口都会跑对账,任一命令执行都会把已合并的 `pr_open` 分支推进为 `completed`;若用户合并 PR 后从不再跑任何 speccode 命令,状态不会自动更新——可接受,`status` 是显式查询入口,随时可手动触发。
-- **R11 — hooks 以 `sh -c` 在当前用户完整权限下执行** → 缓解与威胁模型:① 失败语义 warn-only(30s 超时、`run-hook` 永远 exit 0),hook 不能破坏主流程;② `config.hooks` 之所以安全,是因为 `.speccode/` **按约定 untracked**——hook 命令不可能经由 clone / PR / merge 进入他人仓库,能写 config 的只有本机用户自己跑的 `init`;③ hook payload 的取值由 `slug.mjs` 结构性约束(type 是封闭枚举、slug 匹配 `/^[a-z0-9-]+$/`),路径类字段由引擎生成,不含任意用户输入。
-- **R12 — memory 并发写 last-writer-wins** → 分支记忆位于其 worktree 之内,同一 worktree 上的两个会话仍可能同时「出口写」,后写覆盖先写。缓解:写前必读(read-before-write,在现有内容上做增量而非整文件替换);涉及大段覆盖性重写前向用户确认。
-- **R13 — trunk 文档 churn** → spec 文档在所有分支 tracked,多 feature 并行落地会让 trunk 的 `speccode/` 目录频繁变更,增加合并冲突面。缓解:`syncing` 只做**增量合并且幂等**(重跑无脏变更);`archiving` 是目录整体**移动**而非删除,review diff 干净、历史可追溯;文档与代码同 PR 上 trunk,review 时可见。
+- **R2 —— cherry-pick 跨 feature 时祖先关系检查会误判** → *随状态文件退役。* worktree 归属是**路径识别**(在 `worktree_dir` 下),「已落地」是提交 trailer;不做任何祖先关系检查。
+- **R3 —— init 逐字段幂等流程中,用户可能误改 `pr_tool` 等字段** → 缓解:每个值变化的字段确认时 MUST 展示 `[旧值] → [新值]` diff,只在用户选择「改用新值」后才写入。
+- **R4 —— `.speccode/` 不在 `.gitignore` 里,`git clean -fdx` 会抹掉 config** → 缓解:在本文档与 README 中明确警告;命令层不做强制保护(与「插件不修改 `.gitignore`、不覆盖用户的 git 机制」的原则一致)。丢的东西可恢复:config 重跑 `init` 即可;需求进度从不在那里(在 tracked 的清单与 trailer 里)。见第 14 节的重要警告。
+- **R5 —— 阻塞等 PR 合并默认 30 分钟超时,长评审可能不够** → 缓解:超时是软限制;超时后命令打印 PR 链接,`--resume` 稍后继续(按 head 分支查 PR),不写任何挂起状态字段,命令永远不会永久卡死。
+- **R6 —— worktree 目录可配置,缺省 `.speccode/worktrees`** → 缓解:每个命令都把相对的 `worktree_dir` 按仓库根解析(`git -C <主仓根>` + 绝对路径),`.speccode/` 是 untracked 的运行时数据域;目录位于仓库内且未被忽略时,`init` 与 `creating-feature` 建议把它加入 `.gitignore`。
+- **R8 —— 跨平台(Windows / macOS / Linux)路径与命令差异** → 缓解:实现优先覆盖 macOS / Linux,Windows 不在范围内;命令实现尽量依赖 `git` / `gh` / `glab` 自身的跨平台行为,而不在 shell 层做平台判断。
+- **R9 —— `pr_open` 分支靠对账推进** → *随状态文件退役。* 已合并的 PR 由 `finishing-feature --resume` 发现(按 head 分支查 PR 状态);没有任何东西需要推进。
+- **R11 —— hook 经 `sh -c` 执行,拥有当前用户全部权限** → 缓解与威胁模型:① 失败语义只警告(30 秒超时,`run-hook` 恒 exit 0),hook 破坏不了主流程;② `config.hooks` 是安全的,因为 `.speccode/` **按约定不跟踪**——hook 命令永远无法经 clone / PR / merge 进入别人的仓库,写 config 的只有本地用户自己的 `init` 与 `reset`;③ hook 载荷值在结构上受 `slug.mjs` 约束(type 是封闭枚举,编号是 8 位小写十六进制,标题匹配 `[a-z0-9]+(-[a-z0-9]+)*`),路径类字段由引擎生成,不含任意用户输入。
+- **R12 —— 并发写记忆是后写覆盖先写** → *随状态文件退役。* 没有会话记忆可写。
+- **R13 —— trunk 上的文档抖动** → 规格文档在所有分支 tracked,多个 feature 并行落地会不断改动 trunk 上的 `speccode/`,扩大合并冲突面。缓解:`syncing` 只做**增量、幂等合并**(重跑不留脏改动);`archiving` **移动**整个目录而非删除,审查 diff 干净、历史可追溯;文档与代码同一次 PR 上 trunk,评审时可见。
+- **R14 —— 单子变更沿用 feature 标题,它的分支上因此带着一份 feature 清单副本** → 缓解:每一处「这是不是 feature」的判定都**先看清单的分支列**、再看清单路径(`status`、`testing`、`finishing-worktree`),在飞 feature 也排除出现在任何清单分支列里的分支。已知角落:清单行没来得及翻转的半截单子变更,在补上那一行之前会显示成第二个在飞 feature——可恢复,也是「一切从清单派生、不解析分支名」的固有代价。
+- **R15 —— feature 清单归档后残留的子变更 worktree**(分支上仍带着旧清单副本)→ 它在 `status` 里显示为 feature,而不是不属于任何 feature 的 worktree。已知角落,如实记录而不打补丁:命名空间兜底(「`worktree/` 开头就是子变更」)会与「位置按清单派生、不看分支名」的规则冲突。
 
 ## 11. 安装与更新
 
-各版本完整变更记录见仓库根目录 [CHANGELOG.md](../CHANGELOG.md)。
+每个版本的完整变更记录见仓库根的 [CHANGELOG.md](../CHANGELOG.md)。
 
-### 升级动作
+### 升级操作
 
-插件升级对用户来说是一组 Claude Code 命令,不是重新克隆:
+对用户而言,升级插件是一组 Claude Code 命令,而不是重新 clone:
 
 ```text
-/plugin marketplace update speccode   # 刷新 marketplace 缓存(git 拉取)
-→ 检测到 plugin.json version 变化触发更新检测
+/plugin marketplace update speccode   # 刷新 marketplace 缓存(git pull)
+→ plugin.json 的 version 变化触发更新检查
 → /plugin install speccode@speccode   # 按提示更新安装
 ```
 
-注意:GitHub Release / tag 只是给人看的发布标记,**不触发**任何自动更新;更新检测完全由 marketplace git 拉取后的 `plugin.json` version 比对驱动。
+注意:GitHub Releases / tags 只是给人看的发布标记,**不触发自动更新**;更新检查完全由 marketplace git pull 之后的 `plugin.json` 版本比较驱动。
 
-### 多宿主安装入口
+### 多宿主安装入口表
 
-Claude Code 是主宿主;另有五个宿主从同一仓库安装(薄 per-host adapter 指向共享 `skills/`)。标注「待验证」的入口未在真机验证——总览表与各宿主映射文档见 `references/host-mapping/README.md`。
+Claude Code 是主宿主;另外五个宿主从同一个仓库安装(指向共享 `skills/` 的薄 adapter)。标注「未验证」的条目尚未在真机上验证——总览表与各宿主映射文档见 `references/host-mapping/README.md`。
 
-| 宿主 | 入口 | 映射载体 | 状态 |
+| 宿主 | 入口 | 映射 | 状态 |
 |---|---|---|---|
-| Claude Code | marketplace | prose 原生 | 主宿主,持续 dogfood |
-| Codex | `.codex-plugin/plugin.json` | `references/host-mapping/codex.md` | 安装待验证 |
-| Kimi Code | `.kimi-plugin/plugin.json` | manifest `skillInstructions` + 映射文档 | 安装待验证 |
-| ZCode | `.zcode-plugin/plugin.json`(官方六键形态) | `references/host-mapping/zcode.md` | manifest schema/安装通路/skill frontmatter 已验证(2026-09-17);工具名待验证 |
-| OpenCode | `.opencode/INSTALL.md` | `references/host-mapping/opencode.md` | 待验证 |
-| Pi | `.pi/extensions/speccode.ts` | `references/host-mapping/pi.md` | 待验证(扩展 API 为假定) |
+| Claude Code | marketplace | 原生 | 主宿主,持续 dogfood |
+| Codex | `.codex-plugin/plugin.json` | `references/host-mapping/codex.md` | 安装未验证 |
+| Kimi Code | `.kimi-plugin/plugin.json` | manifest `skillInstructions` + 映射文档 | 安装未验证 |
+| ZCode | `.zcode-plugin/plugin.json`(官方六键形态) | `references/host-mapping/zcode.md` | manifest schema / 安装通路 / skill frontmatter 已验证(2026-09-17);工具名未验证 |
+| OpenCode | `.opencode/INSTALL.md` | `references/host-mapping/opencode.md` | 未验证 |
+| Pi | `.pi/extensions/speccode.ts` | `references/host-mapping/pi.md` | 未验证(扩展 API 为假设) |
 
-**引擎接入通道**——非 Claude Code 宿主上,引擎经以下两条通道之一触达 skills(可并存):
+### 引擎挂载通道
 
-- **PATH 通道**(skills 裸调 `speccode` verb):`npm i -g speccode`——待首次 npm 发布;发布前用本仓检出运行 `bash scripts/install-shim.sh`,或直接 `node <repo>/bin/speccode.mjs`。同一台机器一条 PATH 通道。
-- **MCP 通道**(宿主原生 agent 把引擎 verb 当 MCP 工具消费):`npx -y -p speccode speccode-mcp`——同样待首次发布后可用;各宿主注册样例见 `references/host-mapping/`。
+引擎经两条通道之一到达 skills(可并存):
 
-发布由 tag 触发 CI(`v*` tag;需一次性配置仓库 secret `NPM_TOKEN`)。两条通道都不在场时,SDD 文档流依然完整可用——每个含引擎调用的 skill 自带 lite 降级表,用普通文件操作替换引擎 verb——但编排(state / 对账 / PR)需要引擎:受影响命令会中止并提示安装,而非静默降级。
+- **PATH 通道**(skills 裸调 `speccode` verb):`npm i -g speccode`——待 npm 首次发布;发布前用检出内 `bash scripts/install-shim.sh`,或直接 `node <repo>/bin/speccode.mjs`。每台机器一条 PATH 通道。
+- **MCP 通道**(宿主原生 agent 以 MCP tool 形态使用引擎 verb):`npx -y -p speccode speccode-mcp`——同样在首次发布后可用;各宿主注册样例见 `references/host-mapping/`。
+
+发布由 tag 触发 CI(`v*` tag;需一次性配置仓库 secret `NPM_TOKEN`)。
+
+引擎刻意很小——11 个 verb:PR 工具(`query-pr`、`repo-merge-config`)、hooks(`run-hook`)、config 原子写(`read-config`、`write-config`、`backup-config`)、MCP 前端自报(`contract-version`)、分支命名(`new-branch-id`、`parse-branch`)、主干名(`default-branch`),以及定位内置模板的 `plugin-root`。其余一切——worktree、测试分支、squash 落地、status、清单——都是 skill 里的普通 git 加文档。
+
+### 完整引擎与 lite 模式
+
+每个含引擎调用的命令开头运行 `command -v speccode` 探测。引擎在场时,含引擎调用的 skill 按正文调用 verb;不在场(lite 模式)时,这些调用按一张简短的降级表替换,该表在所有含引擎调用的 skill 里逐字一致:
+
+| verb | lite 降级 |
+|---|---|
+| `read-config` | `cat` 主仓根的 `.speccode/config.json`(缺失 = 未初始化) |
+| `write-config` | 仅 init / reset:手写或手改 config;没有其他可用的写 verb |
+| `plugin-root` | 宿主报告的 skill 目录的上两级 |
+| `default-branch` | `git symbolic-ref --short refs/remotes/origin/HEAD`,再本地 `main`,再本地 `master`,都没有则 `main` |
+| `run-hook` | 静默跳过(hook 本就只警告) |
+| `backup-config` | `cp` config 为 `config.json.bak.<timestamp>`(时间戳与引擎同格式,只保留最新 5 份,config 不存在则跳过) |
+| `query-pr`、`repo-merge-config`、`new-branch-id`、`parse-branch` | **编排不可用**——依赖之的命令中止并指路安装(仅 init 跳过 squash 探测后继续) |
+
+`worktree_dir` 不需要一行:命令直接从 config 读它(缺省 `.speccode/worktrees`),有无引擎都一样。
+
+逐命令:
+
+| 命令 | 完整引擎 | lite(无引擎) |
+|---|---|---|
+| `init` | 经引擎写 config、备份、探测 squash 设置 | 运行:手写最小 config、`cp` 备份、PR 工具由 `git remote get-url origin` + `command -v` 判定;跳过 squash 探测 |
+| `reset` | 经引擎读取、备份并改写 config | 运行:`cp` 备份,config 手改 |
+| `exploring` | 触发 `onExplored` hook;解析主干名 | 运行(hook 跳过;主干名按锚点段降级) |
+| `creating-feature`、`creating-worktree` | 编号命名、分支解析 | **中止**——需要 `new-branch-id` / `parse-branch` |
+| `proposing`、`brainstorming`、`writing-plans`、`applying`、`executing-plans`、`subagent-driven-development`、`syncing`、`archiving`、`requesting-code-review`、`receiving-code-review` | 分支绑定、hooks(`brainstorming`、`executing-plans`、`subagent-driven-development` 与 `requesting-code-review` 另经 `plugin-root` 取内置模板) | 运行:分支用普通 `git rev-parse --abbrev-ref HEAD` 绑定;hooks 跳过;`plugin-root` 降级为 skill 目录 |
+| `dispatching-parallel-agents`、`test-driven-development`、`systematic-debugging`、`verification-before-completion` | 经 `plugin-root` 取内置模板(`test-driven-development`、`systematic-debugging`),或零引擎调用(`dispatching-parallel-agents`、`verification-before-completion`) | 运行:`plugin-root` 降级为 skill 目录 |
+| `testing` | `default-branch`、hooks | 运行:核心是纯 git |
+| `finishing-worktree` | 分支解析(落地目标取自分支名);squash 与清理是纯 git | **中止** |
+| `finishing-feature` | 分支解析、PR;清理是纯 git | **中止** |
+| `status` | `default-branch` 等 | 运行,输出与完整模式相同 |
+
+四个中止命令打印 `本命令依赖编排引擎(<原因>),lite 模式不可用;已中止,未做任何改动`,原因对该命令如实(分支编号,finishing-feature 另需 PR),不做任何 git 改动,也不提供半手动的 worktree 或 PR 路径——半截的编排事后无法收尾。
+
+### 无状态引擎的升级要点
+
+未发布的这次重构是破坏性的;细节见 CHANGELOG 各条:
+
+- `.speccode/state/` 与 `.speccode/memory/` 不再被读写。遗留目录无害;`/speccode:reset` 会询问是否删除,也可以手工删。
+- `creating-feature` 是**所有**变更的入口;`creating-worktree` 在 feature worktree 内从 feature 分支切出子变更分支。
+- `finishing-worktree` 本地落到 feature 分支(不发 PR);`finishing-feature` 为每个 feature 开唯一的 PR 到 trunk。
+- `config.language` 已退役;`init` 不再询问。
+- 仓内的 `speccode/knowledge/` 知识集已失效;还想保留的内容请搬进你的指令文件或外部记忆组件。
+- MCP 契约版本自上个发布版起升了三次(1 → 4):知识集、state、memory 与便利类 tool 现在回应 `unknown tool`;确切清单见 CHANGELOG。
 
 ## 12. 理念
 
@@ -291,17 +343,17 @@ speccode 的方法论命令继承五条工作理念:
 
 ## 13. 未解决问题
 
-- **Windows 未支持**:当前实现只覆盖 macOS / Linux,不处理 Windows 路径分隔符、shell 差异等问题(见 R8)。是否需要在每个命令文件里重复标注「仅 macOS / Linux」,还是只在本 README 统一说明——目前倾向于只在 README(本节 + 文首依赖块)集中说明,不在每个命令 markdown 文件里重复。
+- **Windows 未支持**:当前实现只覆盖 macOS / Linux,不处理 Windows 路径分隔符、shell 差异等问题(见 R8)。是否需要在每个命令文件里重复标注「仅 macOS / Linux」,还是只在一处统一说明——目前倾向于只在本文档(本节 + 文首依赖块)集中说明,不在每个命令 markdown 文件里重复。
 
 ## 14. ⚠ 重要警告
 
 `.speccode/` 目录在用户项目中**不会被 git 跟踪,也不会被加入 `.gitignore`**——这是插件的显式设计决策(speccode 与 git 原生机制解耦,所有跟踪管理都走显式命令,不代用户修改 `.gitignore`)。
 
-**这意味着**:如果你在该仓库执行 `git clean -fdx`,`.speccode/config.json`、`state/`(`branches/`)、`memory/`、`sdd/` 全部会被当作「未跟踪/被忽略文件」一并删除,直接丢失当前的 speccode 配置、所有 active 分支的进度状态与全部会话记忆(对应风险 R4)。
+**这意味着**:如果你在该仓库执行 `git clean -fdx`,`.speccode/config.json`、其备份、`sdd/`、`brainstorm/` 全部会被当作「未跟踪/被忽略文件」一并删除,直接丢失当前的 speccode 配置与 SDD / brainstorm 工件(对应风险 R4)。任何需求的进度都**不会**丢:清单与 `Speccode-Sub` trailer 都 tracked 在 `speccode/` 里。
 
-`git clean -fd`(不带 `-x`)稍微温和:`memory/` 与 `sdd/` 因插件自写的 `.gitignore`(内容 `*`)而被判定为 ignored,`-fd` 不伤两者;但 `config.json`、`state/`、`config.json.bak.*` 仍是普通 untracked 文件,**`-fd` 一样会删除**。
+`git clean -fd`(不带 `-x`)稍微温和:`sdd/` 因插件自写的 `.gitignore`(内容 `*`)而被判定为 ignored,`-fd` 不伤它;但 `config.json` 与 `config.json.bak.*` 仍是普通 untracked 文件,**`-fd` 一样会删除**。
 
 **建议**:
 
 - 执行 `git clean` 系列命令前,先确认 `-x` 与 `-f` 的作用范围;必要时用 `git clean -n` 先 dry-run,或显式排除 `.speccode/` 路径。
-- 如果确实丢失了 `config.json`,重新执行 `/speccode:init` 即可重建;`state/` 下文件丢失后对应分支的进度信息无法恢复,需要凭对账(reconcile)结合当前 git 实际状态重新登记;`memory/` 丢失则会话记忆不可恢复,只能靠 `speccode/` 下的已提交文档重建上下文。
+- 如果确实丢失了 `config.json`,重新执行 `/speccode:init` 即可重建。别的都不需要重建:feature 的进度读自它的清单与 trailer,两者都是 tracked 的。

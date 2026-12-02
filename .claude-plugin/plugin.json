@@ -6,5 +6,5 @@
   "license": "MIT",
   "homepage": "https://github.com/vip-pan/speccode",
   "repository": "https://github.com/vip-pan/speccode",
-  "keywords": ["workflow", "git", "worktree", "pr", "sdd", "tdd", "hooks", "memory"]
+  "keywords": ["workflow", "git", "worktree", "pr", "sdd", "tdd", "hooks"]
 }

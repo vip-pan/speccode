@@ -50,7 +50,7 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 
 ### Requirement: plugin.json 元数据
 
-`.claude-plugin/plugin.json` SHALL 声明 `name: "speccode"`(提供 `/speccode:` 命名空间)、`version`(MUST 为合法语义化版本,且与根 `CHANGELOG.md` 最新版本小节一致——规格 MUST NOT 把 version 钉死为字面量,否则每次发版必然制造规格漂移)、`description`、`author`(含 `name`)、`license`,并 SHOULD 声明 `homepage`、`repository`、`keywords`(含 `"sdd"`、`"tdd"`、`"hooks"`、`"memory"` 等)。
+`.claude-plugin/plugin.json` SHALL 声明 `name: "speccode"`(提供 `/speccode:` 命名空间)、`version`(MUST 为合法语义化版本,且与根 `CHANGELOG.md` 最新版本小节一致——规格 MUST NOT 把 version 钉死为字面量,否则每次发版必然制造规格漂移)、`description`、`author`(含 `name`)、`license`,并 SHOULD 声明 `homepage`、`repository`、`keywords`(含 `"sdd"`、`"tdd"`、`"hooks"` 等)。
 
 #### Scenario: plugin.json 必填与推荐字段
 - **WHEN** 读取 `.claude-plugin/plugin.json`
@@ -73,7 +73,7 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 - **THEN** 引擎调用写作 `speccode <verb> --cwd .`,不存在 `speccode.mjs <verb>`、`node plugins/speccode/...`、`node .claude/speccode/...` 或 `node ${CLAUDE_PLUGIN_ROOT}` 形态的引用
 
 #### Scenario: stdin 管道写法兼容
-- **WHEN** 命令需写入 config/state
+- **WHEN** 命令需写入 config
 - **THEN** 写作 `echo '<json>' | speccode <verb> --cwd . --json-stdin`,wrapper 与直调两种入口下管道数据均正常进入 stdin
 
 #### Scenario: 引擎 wrapper 可执行性
@@ -94,23 +94,23 @@ speccode 插件根 SHALL 为仓库根本身,并 MUST 含 `.claude-plugin/plugin.
 
 ### Requirement: 插件源码与运行时数据边界
 
-插件源码(仓库根的 `.claude-plugin/`、`skills/`、`bin/`、`lib/`、`hooks/`、`references/`、`tests/`)SHALL 被 git 跟踪。speccode 在目标项目产生的运行时数据 `.speccode/`(config + state)SHALL 落在目标项目仓库根(由引擎 `repoRoot` + `speccodeDirOf` 定位),与插件安装位置解耦;引擎 SHALL NOT 把状态写入 `${CLAUDE_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_DATA}`。
+插件源码(仓库根的 `.claude-plugin/`、`skills/`、`bin/`、`lib/`、`hooks/`、`references/`、`tests/`)SHALL 被 git 跟踪。speccode 在目标项目产生的运行时数据 `.speccode/`(config、备份、SDD 与 brainstorm 工件)SHALL 落在目标项目仓库根(由引擎 `repoRoot` + `speccodeDirOf` 定位),与插件安装位置解耦;引擎 SHALL NOT 把数据写入 `${CLAUDE_PLUGIN_ROOT}` 或 `${CLAUDE_PLUGIN_DATA}`。
 
 #### Scenario: 运行时数据落目标项目根
 - **WHEN** 在任意目标项目执行 speccode 命令
-- **THEN** `.speccode/config.json` 与 state 写入该目标项目的仓库根,与 speccode 插件装在何处无关
+- **THEN** `.speccode/config.json` 写入该目标项目的仓库根,与 speccode 插件装在何处无关
 
 #### Scenario: 插件源码不混入运行时数据
 - **WHEN** 检查插件根目录树
-- **THEN** 不含 `.speccode/`、`config.json`、`state/` 等运行时数据;这些只出现在目标项目根
+- **THEN** 不含 `.speccode/`、`config.json` 等运行时数据;这些只出现在目标项目根
 
 ### Requirement: 命令正文手写路径与引擎一致
 
-命令正文里手写的 `.speccode/` 相对路径(`reset` 的 `rm -rf .speccode/state/`、`reset` 询问清理的 `.speccode/memory/` 与 `.speccode/sdd/` 等)SHALL 以 `--cwd` 指向的项目根为基准,与引擎 `speccodeDirOf(cwd)` 解析的目录一致。这保证裸调方案下命令正文的手写路径与引擎写入路径落在同一 `.speccode/` 目录。
+命令正文里手写的 `.speccode/` 相对路径(`reset` 询问清理的 `.speccode/sdd/`、`.speccode/brainstorm/` 与遗留的 `.speccode/state/`、`.speccode/memory/` 等)SHALL 以 `--cwd` 指向的项目根为基准,与引擎 `speccodeDirOf(cwd)` 解析的目录一致。这保证裸调方案下命令正文的手写路径与引擎写入路径落在同一 `.speccode/` 目录。
 
 #### Scenario: 手写路径与引擎写入路径一致
-- **WHEN** 命令正文执行 `rm -rf .speccode/state/`(reset)或引用 `.speccode/memory/`、`.speccode/sdd/`(reset 清理询问、SDD 工作区),且 `--cwd .` 指向目标项目根
-- **THEN** 这些手写路径解析到的目录与 `speccode resolve-speccode-dir --cwd .` 返回的 `speccodeDir` 相同(均为 `<repoRoot>/.speccode`),不会因裸调方式改变基准
+- **WHEN** 命令正文引用 `.speccode/sdd/`、`.speccode/brainstorm/`、遗留的 `.speccode/state/`(reset 清理询问、SDD 工作区),且 `--cwd .` 指向目标项目根
+- **THEN** 这些手写路径解析到的目录与引擎 `speccodeDirOf(cwd)` 解析的目录相同(均为 `<主仓根>/.speccode`,`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`),不会因裸调方式改变基准
 
 #### Scenario: 不出现已删除机制的用例
 - **WHEN** 检查本 requirement 的正文与 Scenario
@@ -122,11 +122,11 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 #### Scenario: 安装后命令命名空间
 - **WHEN** 用户安装 speccode 插件后列出可用命令
-- **THEN** 24 个命令以 `/speccode:` 前缀形式出现:`init`、`exploring`、`creating-feature`、`creating-worktree`、`proposing`、`brainstorming`、`writing-plans`、`applying`、`executing-plans`、`subagent-driven-development`、`dispatching-parallel-agents`、`test-driven-development`、`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`verification-before-completion`、`syncing`、`archiving`、`finishing-worktree`、`finishing-feature`、`status`、`reset`、`recording-knowledge`、`distilling-knowledge`
+- **THEN** 23 个命令以 `/speccode:` 前缀形式出现:`init`、`exploring`、`creating-feature`、`creating-worktree`、`proposing`、`brainstorming`、`writing-plans`、`applying`、`executing-plans`、`subagent-driven-development`、`dispatching-parallel-agents`、`test-driven-development`、`systematic-debugging`、`requesting-code-review`、`receiving-code-review`、`verification-before-completion`、`syncing`、`archiving`、`testing`、`finishing-worktree`、`finishing-feature`、`status`、`reset`
 
 #### Scenario: 旧知识命令名不再出现
 - **WHEN** 用户安装含本变更的版本后列出可用命令
-- **THEN** `/speccode:memorize`、`/speccode:promote-knowledge` MUST NOT 出现
+- **THEN** `/speccode:memorize`、`/speccode:promote-knowledge`、`/speccode:distilling-knowledge`、`/speccode:recording-knowledge` MUST NOT 出现
 
 #### Scenario: 旧命令名不再出现
 - **WHEN** 用户安装 0.2.x 后列出可用命令
@@ -134,7 +134,7 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 ### Requirement: skill frontmatter 契约
 
-`skills/<name>/SKILL.md` 的 frontmatter SHALL 必含 `name` 与 `description` 两个键。`name` 的值 MUST 与所在目录名逐字一致(slug 字符集,不加引号,置于 `description` 之前),MUST NOT 使用展示型标题(0.5.1 的 VS Code Unknown command 病根:name ≠ 调用名时,误读该字段的客户端拼出的路径必错)。`description` 保持英文门面书写(含触发时机语义,同时作为模型自动调用的匹配面;行尾可附括号中文关键词辅助中文查询匹配),长度 MUST NOT 超过 1024 字符(ZCode 硬限,超限即丢弃 skill),并 SHALL 携带统一交互语言纪律:与用户以其使用的语言交互,无法判断时向用户提问,用户确认语言变更后提醒其经 init 重置 config.language。MUST NOT 含 `category`、`tags` 等 commands 时代遗留或非标字段,且 MUST NOT 含「全程中文交互」或任何钉死交互语言的硬指令。skill SHALL 保持模型可自动调用(MUST NOT 设 `disable-model-invocation`),用户显式 `/speccode:<name>` 调用语义不变。
+`skills/<name>/SKILL.md` 的 frontmatter SHALL 必含 `name` 与 `description` 两个键。`name` 的值 MUST 与所在目录名逐字一致(slug 字符集,不加引号,置于 `description` 之前),MUST NOT 使用展示型标题(0.5.1 的 VS Code Unknown command 病根:name ≠ 调用名时,误读该字段的客户端拼出的路径必错)。`description` 保持英文门面书写(含触发时机语义,同时作为模型自动调用的匹配面;行尾可附括号中文关键词辅助中文查询匹配),长度 MUST NOT 超过 1024 字符(ZCode 硬限,超限即丢弃 skill),并 SHALL 携带统一交互语言纪律:与用户以其使用的语言交互,无法判断时向用户提问。speccode MUST NOT 提供语言类 config 字段,description MUST NOT 含任何「重置语言配置」的提醒。MUST NOT 含 `category`、`tags` 等 commands 时代遗留或非标字段,且 MUST NOT 含「全程中文交互」或任何钉死交互语言的硬指令。skill SHALL 保持模型可自动调用(MUST NOT 设 `disable-model-invocation`),用户显式 `/speccode:<name>` 调用语义不变。
 
 #### Scenario: name 等于目录名
 - **WHEN** 检查全部 `skills/<name>/SKILL.md` 的 frontmatter
@@ -180,14 +180,15 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 仓库 SHALL 维护三层文档,职责如下:
 
-- 根 `README.md`(英文,`marketplace 用户门面`)与根 `README_CN.md`(简体中文,结构一致):两版 SHALL 各含——一句话定位(多宿主口径:Claude Code 主宿主 + 五宿主适配,成熟度如实分级)+ badges(含 license、平台、stars;含**动态版本徽章**:经 shields.io `dynamic/json` 从 raw `.claude-plugin/plugin.json` 读取 `$.version`,MUST NOT 硬编码版本字面量;含 **CI 状态徽章**链接 `.github/workflows/test.yml`)+ 痛点(Why)+ 体验 demo(**「GIF + 文字 transcript + caption」三件套**:GIF 经 VHS 脚本录制,`docs/assets/demo.tape` 源与生成 `demo.gif` 一并入库;caption SHALL 诚实标注会话为压缩重放;GIF 与 caption MUST NOT 出现版本号或测试数量字面量;两版 SHALL 引用同一 GIF 资产)+ Quickstart 最小闭环(Claude Code 主链路 + **多宿主安装指引段**:指向 `references/host-mapping/README.md` 的宿主/入口/验证状态表与 `scripts/install-shim.sh`)+ 命令速览 + 双层分支拓扑图 + 对比定位(含多宿主安装口径行)+ 理念 + 文档地图(含 host-mapping 条目)+ 贡献方式 + License 节;marketplace 描述与插件列表 MUST 保留;两版 SHALL 在文档前部互相提供语言切换链接;中文版为英文版的全量翻译,结构一一对应。
-- `docs/DESIGN.md`(英文)与 `docs/DESIGN_CN.md`(简体中文,`插件设计文档`):两版 SHALL 含 24 命令表 / 双层分支拓扑图 / R1-R13 风险 / **多宿主安装入口表**(见 host-adapters);两版节号编号 SHALL 一致(§1-14);两版 SHALL 在 §1 之后含 **Table of Contents**(锚点列表,覆盖 §1-14);两版 SHALL 在文档前部声明「用户门面见根 README」指针且指向**对应语言**的根 README;依赖要求 SHALL 前置到文档前部;两版 SHALL 在文档前部互相提供语言切换链接;§1 定位句 SHALL 采用与根 README 一致的多宿主口径。
+- 根 `README.md`(英文,`marketplace 用户门面`)与根 `README_CN.md`(简体中文,结构一致):两版 SHALL 各含——一句话定位(多宿主口径:Claude Code 主宿主 + 五宿主适配,成熟度如实分级)+ badges(含 license、平台、stars;含**动态版本徽章**:经 shields.io `dynamic/json` 从 raw `.claude-plugin/plugin.json` 读取 `$.version`,MUST NOT 硬编码版本字面量;含 **CI 状态徽章**链接 `.github/workflows/test.yml`)+ 痛点(Why)+ 体验 demo(**「GIF + 文字 transcript + caption」三件套**:GIF 经 VHS 脚本录制,`docs/assets/demo.tape` 源与生成 `demo.gif` 一并入库;caption SHALL 诚实标注会话为压缩重放;GIF 与 caption MUST NOT 出现版本号或测试数量字面量;两版 SHALL 引用同一 GIF 资产)+ Quickstart 最小闭环(Claude Code 主链路 + **多宿主安装指引段**:指向 `references/host-mapping/README.md` 的宿主/入口/验证状态表与 `scripts/install-shim.sh`)+ 命令速览(恰 23 个命令,含 `testing`)+ 完整引擎 / lite 速览表(Install 段:「能力 × 完整引擎 / lite」,深链设计文档 §11 的按命令详表)+ 两层分支拓扑图 + 对比定位(含多宿主安装口径行)+ 理念 + 文档地图(含 host-mapping 条目)+ 贡献方式 + License 节;marketplace 描述与插件列表 MUST 保留;两版 SHALL 在文档前部互相提供语言切换链接;中文版为英文版的全量翻译,结构一一对应。
+- `docs/DESIGN.md`(英文)与 `docs/DESIGN_CN.md`(简体中文,`插件设计文档`):两版 SHALL 含 23 命令表(与 git-workflow-lifecycle「命令清单」同一集合)/ 两层分支拓扑图(feature worktree 只放清单,`worktree/<id>-<title>` 子变更放实现)/ 风险表(R1 起,已退役条目保留编号并标注)/ **完整引擎与 lite 模式的按命令详表**(§11)/ **多宿主安装入口表**(见 host-adapters);两版节号编号 SHALL 一致(§1-14);两版 SHALL 在 §1 之后含 **Table of Contents**(锚点列表,覆盖 §1-14);两版 SHALL 在文档前部声明「用户门面见根 README」指针且指向**对应语言**的根 README;依赖要求 SHALL 前置到文档前部;两版 SHALL 在文档前部互相提供语言切换链接;§1 定位句 SHALL 采用与根 README 一致的多宿主口径。
+- 门面文档(根 README ×2、`docs/DESIGN.md` ×2、`CONTRIBUTING.md`、`support/`)与现行架构的一致性 MUST 由守卫 `tests/docs-alignment.test.mjs` 钉死:两版结构逐段对齐、命令表恰为 23 个命令、不含退役词汇与版本号 / 测试数量字面量。
 - `AGENTS.md`(开发文档,真源):SHALL 说明根 README 与 `docs/DESIGN.md` 的分工(含中英文映射);SHALL 含发布纪律指针(plugin.json version bump 必须同步 CHANGELOG.md);SHALL 含「多语言维护」说明——两版文档 SHALL 结构对齐(段/节为锚),任何内容改动 MUST 同步全部语言版本;SHALL NOT 硬编码测试用例数量。
 - `CLAUDE.md`(Claude Code 专属薄壳):SHALL 仅含对 `AGENTS.md` 的引入(`@AGENTS.md`)与 Claude Code 专属补充;SHALL NOT 复制 `AGENTS.md` 正文(防双头漂移)。
 
 #### Scenario: 文档文件各司其职
 - **WHEN** 检查仓库根 README.md、README_CN.md、docs/DESIGN.md、docs/DESIGN_CN.md、AGENTS.md、CLAUDE.md
-- **THEN** 根两版含 marketplace 描述与插件列表;设计文档两版含 24 命令表与双层拓扑图;AGENTS.md 含引擎三层架构与测试命令;CLAUDE.md 为薄壳且无对 `plugins/speccode/` 旧路径的引用
+- **THEN** 根两版含 marketplace 描述与插件列表;设计文档两版含 23 命令表与两层拓扑图;AGENTS.md 含引擎三层架构与测试命令;CLAUDE.md 为薄壳且无对 `plugins/speccode/` 旧路径的引用
 
 #### Scenario: 根 README 两版门面要素齐全且结构一致
 - **WHEN** 检查仓库根 README.md 与 README_CN.md
@@ -211,7 +212,12 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 #### Scenario: 设计文档与现行契约一致
 - **WHEN** 检查 `docs/DESIGN.md` 与 `docs/DESIGN_CN.md`
-- **THEN** 两版命令表 MUST 为 24 个命令,拓扑图 MUST 为双层分支拓扑(trunk → `<type>/<slug>` 开发分支即 worktree,大需求 opt-in 集成分支),不存在 display / `-complete` 分支或旧版本迁移指引的现行行为描述
+- **THEN** 两版命令表 MUST 为 23 个命令(含 `testing`),拓扑图 MUST 为两层分支拓扑(feature 分支 `<type>/<8 位编号>-<标题>` 检出在自己的 worktree、只放清单;子变更分支 `worktree/<父编号>-<标题>` 放实现;squash 回 feature,feature 一次 PR 回 trunk),不存在 display / `-complete` 分支、state / 记忆 / 对账或旧版本迁移指引的现行行为描述
+
+#### Scenario: 门面文档守卫
+- **WHEN** 运行 `node --test tests/docs-alignment.test.mjs`
+- **THEN** README 两版段数逐段对齐,DESIGN 两版 §1-14 对齐,四份文档的命令表恰为 23 个命令,不含退役词汇与版本号 / 测试数量字面量
+
 ### Requirement: 仓库层重命名
 
 仓库 SHALL 从 `speccode-development` 改名为 `speccode`,与 marketplace name、GitHub 仓库名三层统一(插件 name 保持 `speccode`)。此重命名 SHALL NOT 改变 git 跟踪内容,SHALL NOT 影响插件对外行为;GitHub 仓库改名后旧 URL 由重定向保活,任何写死旧名 `speccode-development` 的活路径引用(文档、CI、配置)MUST 更新。
@@ -251,7 +257,6 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 #### Scenario: Release 不替代更新检测
 - **WHEN** 审计插件更新机制的文档与 spec
 - **THEN** 更新触发条件仅表述为「marketplace 仓库 git 拉取后 `plugin.json` version 变化」,任何文档 MUST NOT 声称 GitHub Release/tag 会触发用户侧自动更新
-
 
 ### Requirement: references 自包含与品牌中立
 
@@ -332,7 +337,7 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 
 ### Requirement: 社区贡献文件
 
-仓库根 SHALL 含 `CONTRIBUTING.md`(说明 dogfood 贡献流程:exploring → creating-worktree → proposing → 实现(applying 或 writing-plans → executing-plans / subagent-driven-development)→ requesting-code-review → syncing → archiving → finishing-worktree,以及 clone 后 `bash support/install-skills.sh` 安装开发 skill);`.github/` SHALL 含 Issue 模板(`.github/ISSUE_TEMPLATE/`)与 `pull_request_template.md`。根 README 的贡献段 SHALL 链接 `CONTRIBUTING.md`。
+仓库根 SHALL 含 `CONTRIBUTING.md`(说明 dogfood 贡献流程:exploring → creating-feature → creating-worktree → proposing → 实现(applying 或 writing-plans → executing-plans / subagent-driven-development)→ requesting-code-review → syncing → archiving → finishing-worktree → finishing-feature,以及 clone 后 `bash support/install-skills.sh` 安装开发 skill);`.github/` SHALL 含 Issue 模板(`.github/ISSUE_TEMPLATE/`)与 `pull_request_template.md`。根 README 的贡献段 SHALL 链接 `CONTRIBUTING.md`。
 
 #### Scenario: 社区文件存在
 - **WHEN** 检查仓库根与 `.github/`
@@ -341,3 +346,4 @@ speccode 的全部 slash 命令 SHALL 通过 `plugin.json` 的 `name: "speccode"
 #### Scenario: 根 README 贡献段指向 CONTRIBUTING
 - **WHEN** 检查根 README.md 与 README_CN.md 贡献段
 - **THEN** 含指向 `CONTRIBUTING.md` 的链接
+

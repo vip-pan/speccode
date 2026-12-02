@@ -8,14 +8,12 @@ description: "Dispatch a fresh subagent per task with dual reviews plus a final 
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `read-knowledge --index` / `--topic <t>` → `cat "$(git rev-parse --show-toplevel)/speccode/knowledge/_index.md"` / `…/speccode/knowledge/<t>.md`(worktree 根定位;文件不存在 = 无知识,静默继续)
-> - `read-memory --branch <F>` / `list-memory` → `cat` / `ls` 记忆文件(分支键 `<type>/<slug>` 编码为文件名 `<type>__<slug>.md`;分支记忆位于其 worktree 的 `.speccode/memory/`,保留键与 `_exploring__<topic>` 位于主仓 `.speccode/memory/`)
-> - `write-memory` → 手动编辑对应文件(单分支假设;append 语义 = 文件末尾补一行)
-> - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
+> - `write-config` → 仅 init / reset:手写或手改 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
-> - `reconcile` / state 读写 / PR / 清理 / 知识蒸馏写 → **编排与蒸馏不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
+> - `backup-config` → `cp` 主仓根 `.speccode/config.json` 为同目录 `config.json.bak.<timestamp>`(时间戳同引擎:`date -u +%Y-%m-%dT%H-%M-%S.000Z`,文件名即时间序;只保留最新 5 份;config 不存在则跳过)
+> - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 执行 plan 的方式:每个任务派发一个全新的实现者子代理,其后做一次任务审查(spec 符合性 + 代码质量),最后做一次覆盖整支的终审。
 
@@ -59,14 +57,6 @@ digraph when_to_use {
 - 每任务一个全新子代理(无上下文污染)
 - 每任务之后审查(spec 符合性 + 代码质量),结尾整支终审
 - 更快迭代(任务之间没有 human-in-loop)
-
-## 知识库入口
-
-1. 运行 `speccode read-knowledge --cwd . --index` 读 `_index.md`(恒读,便宜);`exists:false` → 静默跳过本节。
-2. 判断本任务相关主题 → `speccode read-knowledge --cwd . --topic <名称>` 读对应 topic 文件;`exists:false` → 静默跳过该主题。
-3. 读取失败或目录不存在 → 静默跳过,绝不阻断主流程(T0 兜底,永不报错)。
-
-lite 模式按锚点段降级表直读文件;文件不存在 = 无知识,静默继续(T0 兜底的 lite 等价)。
 
 ## 流程
 
@@ -139,9 +129,7 @@ digraph process {
 
 确保工作发生在隔离工作区中:你应当已经在 speccode worktree 里(由 `/speccode:creating-worktree` 创建)。未经人类伙伴明确同意,MUST NOT 在 main/master 分支上开始实现。
 
-**绑定功能分支**:运行 `speccode reconcile --cwd .`,用返回的 features 找到当前 worktree 所属的功能分支 F;找不到 → 报错"当前 worktree 无法关联任何 active feature",退出。lite 模式(锚点段探测失败)下本步降级:以 `git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出,提示安装引擎),不做对账与状态推进。
-
-**读记忆**:运行 `speccode read-memory --cwd . --branch <F>`;返回非 null 时把 memory 内容作为既有上下文参考,再继续——memory 上下文 MUST 参与下面的 plan 通读与 pre-flight 冲突扫描。
+**绑定功能分支**:`git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出;下文 hook 载荷里的 `<W>` 即 F)。
 
 对话记忆扛不过压缩(compaction)。真实会话中,丢了位置的控制器曾把整段已完成任务序列重新派发——这是观测到的最昂贵失败。用 ledger 文件跟踪进度,而不是只靠 todo。
 
@@ -323,18 +311,8 @@ git add <PLAN_FILE> && git commit -m "docs(speccode): tick task <N>"
 
 当整支终审干净且其修复已合并,删除本 plan 的工作区(`rm -rf <workspace>`)——git 历史从此就是记录。兄弟目录属于别的 plan;别动它们。
 
-**写记忆**:把本命令产出的决策/进度摘要(经用户确认或按本命令内置判据)追加到本 feature 的 memory。用 heredoc 经 stdin 传 JSON(不用 `echo '<json>'`:zsh 会把 `\n` 解释成字面换行,摘要含单引号也会破壳):
-
-```bash
-speccode write-memory --cwd . --branch <F> --json-stdin <<'EOF'
-{"mode":"append","content":"<摘要>"}
-EOF
-```
-
-**长会话主动记忆**:在以下时机 MUST 主动执行 write-memory(append),不等命令出入口:①每个 task 完成时;②会话上下文显著增长(接近 compact 风险);③compact 恢复后继续工作的首个阶段完成时。写入内容 MUST 是关键决策/进度/待办的摘要,并经用户确认或遵循本命令内置判据。
-
 **收尾路由**:
-- 若 `speccode/changes/<slug>/` 存在(有落地文档):手动模式 → 向用户提问(给出选项)询问是否执行 `/speccode:syncing`;auto 模式 → 自动衔接执行 `/speccode:syncing`。判断依据不充分时 MUST 默认询问而非自动衔接。随后依次执行 `/speccode:archiving` → `/speccode:finishing-worktree`(顺序硬约束:syncing/archiving 需在开发分支(`<type>/<slug>`、非 trunk)上运行,而 finishing-worktree 会移除 worktree)。
+- 若 `speccode/changes/<slug>/` 存在(有落地文档):手动模式 → 向用户提问(给出选项)询问是否执行 `/speccode:syncing`;auto 模式 → 自动衔接执行 `/speccode:syncing`。判断依据不充分时 MUST 默认询问而非自动衔接。随后依次执行 `/speccode:archiving` →(`/speccode:testing`,可选——需用户在场,auto 模式 MUST NOT 自动衔接执行 `/speccode:testing`)→ `/speccode:finishing-worktree`(顺序硬约束:syncing/archiving 需在开发分支(`<type>/<slug>`、非 trunk)上运行,而 finishing-worktree 会移除 worktree)。
 - 若 `speccode/changes/<slug>/` 不存在(未落地文档):直接执行 `/speccode:finishing-worktree`,不引导 syncing/archiving。
 
 ## 常见合理化借口(Common Rationalizations)
@@ -414,5 +392,5 @@ Final reviewer: 所有需求满足。Deferred minor 分诊:无一阻塞合并。
 
 [删除本 plan 的工作区——记录现在活在 git 里]
 
-完成!若有落地文档,先 /speccode:syncing → /speccode:archiving,再 /speccode:finishing-worktree;否则直接 /speccode:finishing-worktree。
+完成!若有落地文档,先 /speccode:syncing → /speccode:archiving,再(可选:/speccode:testing,需用户在场,MUST NOT 自动衔接执行 `/speccode:testing`)→ /speccode:finishing-worktree;否则直接 /speccode:finishing-worktree。
 ```

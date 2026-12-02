@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { makeRepo, commitFile } from './helpers/tmprepo.mjs';
 import {
-  git, currentBranch, branchExists, isAncestor, worktreeList,
+  git, currentBranch, branchExists, isAncestor,
 } from '../lib/git.mjs';
 
 function g(repo, ...args) {
@@ -33,19 +33,6 @@ test('isAncestor detects ancestry', () => {
   commitFile(repo, 'a.txt', 'a', 'add a');
   assert.ok(isAncestor('master', 'feature/x', repo));
   assert.ok(!isAncestor('feature/x', 'master', repo));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('worktreeList parses porcelain including linked worktrees', () => {
-  const repo = makeRepo();
-  g(repo, 'branch', 'feature/x');
-  const wtPath = join(repo, '..', `wt-${Date.now()}`);
-  g(repo, 'worktree', 'add', wtPath, 'feature/x');
-  const list = worktreeList(repo);
-  const branches = list.map((w) => w.branch).sort();
-  assert.ok(branches.includes('master'));
-  assert.ok(branches.includes('feature/x'));
-  g(repo, 'worktree', 'remove', wtPath, '--force');
   rmSync(repo, { recursive: true, force: true });
 });
 

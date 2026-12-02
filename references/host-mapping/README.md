@@ -14,7 +14,7 @@ speccode 的多宿主支持:每个非 Claude Code 宿主一份四段式映射文
 通用步骤(所有非 CC 宿主):
 
 1. 按各宿主文档安装(插件根 = 本仓库根)。
-2. 把 speccode 引擎接入宿主(二选一,可并存):PATH 通道 `npm i -g speccode`(skills 裸调用需要;或本仓检出后 `bash scripts/install-shim.sh`——npm 包待首次发布,shim 为当前唯一可用 PATH 通路)/ MCP 通道——按各文档「MCP 注册」节配置 `npx -y -p speccode speccode-mcp`(宿主原生 agent 的 tools 使用;skills 裸调链路仍需 PATH;npm 形态待首次发布)。
+2. 把 speccode 引擎接入宿主(二选一,可并存):PATH 通道 `npm i -g speccode`(skills 裸调用需要;或本仓检出后 `bash scripts/install-shim.sh`——npm 包待首次发布,shim 为当前唯一可用 PATH 通路)/ MCP 通道——按各文档「MCP 注册」节配置 `npx -y -p speccode speccode-mcp`(宿主原生 agent 的 tools 使用;skills 裸调链路仍需 PATH;npm 形态待首次发布;契约版本 4 起 10 个 tool,硬编码了旧 tool 名的配置会收到 `-32602 unknown tool`,见各文档「MCP 注册」节的升级提示)。
 3. `speccode plugin-root --cwd .` 验证。
 4. 在目标项目 `/speccode:init`。
 
