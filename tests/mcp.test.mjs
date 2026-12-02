@@ -182,7 +182,7 @@ test('e2e: initialize → write-config → list → read-config parity → contr
   const cv = cli(repo, 'contract-version');
   assert.deepEqual(byId[6].result.structuredContent, cv);
   assert.equal(cv.contractVersion, CONTRACT_VERSION);
-  assert.equal(cv.contractVersion, 3);
+  assert.equal(cv.contractVersion, 4);
 });
 test('e2e: verb failure is isError, bad line is -32700, server keeps serving afterwards', async () => {
   const repo = makeRepo();

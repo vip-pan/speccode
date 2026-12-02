@@ -6,21 +6,21 @@ description: "Finish a sub-change: squash it onto its feature branch with a Spec
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
-> - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
+> - `write-config` → 仅 init / reset:手写或手改 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
+> - `backup-config` → `cp` 主仓根 `.speccode/config.json` 为同目录 `config.json.bak.<timestamp>`(时间戳同引擎:`date -u +%Y-%m-%dT%H-%M-%S.000Z`,文件名即时间序;只保留最新 5 份;config 不存在则跳过)
 > - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 完成一个子变更并落地(squash)到它的 feature 分支——子变更只经 feature 的 PR(`/speccode:finishing-feature`)上 trunk,本命令不建 PR。支持 `--resume`;**没有挂起状态字段**——每次运行都从 git 与清单推导进度,再从第一个未完成的步骤继续。
 
 ## 前置
 
-0. **lite 门**:按「引擎可用性」锚点段探测;引擎缺失 → 打印「本命令依赖编排引擎(分支编号 / PR / 清理),lite 模式不可用;已中止,未做任何改动」并中止(不做任何 git 操作)。
+0. **lite 门**:按「引擎可用性」锚点段探测;引擎缺失 → 打印「本命令依赖编排引擎(分支编号),lite 模式不可用;已中止,未做任何改动」并中止(不做任何 git 操作)。
 1. `speccode read-config --cwd .` 加载 config;为 null → 提示先 `/speccode:init` 并退出。
 2. HEAD 必须在子变更分支(非 trunk):当前分支经 `speccode parse-branch --cwd . --branch <当前分支>` 解析,`kind` MUST 为 `sub`(编号)或 `legacy`(旧式);`kind` 为 `feature` → 报错「本命令完成的是子变更,不是 feature;feature 用 finishing-feature」并退出;`ok:false`(如 trunk)或其他 `kind` → 同样报错并退出;`kind` 为 `legacy` 而当前分支上带清单(`speccode/features/<slug>/feature.md` 存在,`<slug>` = 分支名 `/` 之后的部分——即旧式集成分支;编号子变更 worktree 会带着父 feature 的清单副本,只有 `kind:"legacy"` 才以它判拒)→ 同样报错并退出。本命令始终在子变更 worktree 内运行:子变更的 worktree 与分支已随清理删除时,无法再对它运行——「已落地」以 trailer 与清单 `done` 行为准,不需要重跑。
-3. 取主仓根:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;取 worktree 根:`speccode resolve-worktree-dir --cwd .` 取 `dir` 字段(`<worktree_dir>`,约定相对**仓库根**;git 把相对路径解析到当前工作目录,所以下文凡向 git 传路径一律用 `git -C <主仓根>` 与绝对路径)。
+3. 取主仓根:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;取 worktree 根:`<worktree_dir>` = config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`(键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值)(`<worktree_dir>`,约定相对**仓库根**;git 把相对路径解析到当前工作目录,所以下文凡向 git 传路径一律用 `git -C <主仓根>` 与绝对路径)。
 4. 推导 `<目标分支>`(不读任何注册表):当前分支经 `parse-branch` 为 `kind:"sub"`(编号)→ `<父编号>` = 结果里的 `parentId`,`<目标分支>` = `git -C <主仓根> for-each-ref refs/heads --format='%(refname:short)'` 里名字以 `feature/`、`bugfix/`、`refactor/`、`chore/` 之一接 `<父编号>-` 开头的本地分支(不是 `worktree/`):恰一个 → 它就是 `<目标分支>`;零个 → 报错「找不到父 feature 分支」并退出;多于一个 → 全部列出并请用户选;为 `kind:"legacy"`(旧式)→ 在飞 feature(`git -C <主仓根> for-each-ref refs/heads --format='%(refname:short)'` 列出的本地分支里,带清单(`git -C <主仓根> show <该分支>:speccode/features/<slug>/feature.md` 存在,`<slug>` = 分支名 `/` 之后的部分)的那些)里,清单「子变更状态表」分支列等于 `<当前分支>` 的那一个——恰一个 → 它就是 `<目标分支>`;零个 → 报错「清单里没有本子变更的行:请在 feature 分支上补行(或改用编号流程)后重跑」并退出;多于一个 → 全部列出并请用户选。
 5. 名字:`<父 slug>` = `<目标分支>` 的 slug 段,`<子 slug>` = `<当前分支>` 的 slug 段(两条路径相同)。编号路径(解析结果 `kind:"sub"`):`parentId` 即 `<父编号>`、`title` 即 `<子标题>`,`<父标题>` = `<目标分支>` 经 `parse-branch` 的 `title`。清单文件是 `<落点>/speccode/features/<父 slug>/feature.md`(`<落点>` 见「判定落点」;旧式路径的第 4 步已保证目标分支带清单,编号路径由「确认门禁」把关)。
 

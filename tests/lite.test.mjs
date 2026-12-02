@@ -48,7 +48,7 @@ test('every engine-calling skill carries the lite anchor; zero-call skills do no
 
 test('anchor contains probe, degrade rows, and install guidance', () => {
   const anchor = anchorBlock(readFileSync(join(skillsDir, 'proposing', 'SKILL.md'), 'utf8'));
-  for (const tok of ['command -v speccode', 'read-config', 'resolve-worktree-dir', 'write-config', 'plugin-root', 'default-branch', 'run-hook', 'query-pr', 'new-branch-id', 'npm i -g speccode']) {
+  for (const tok of ['command -v speccode', 'read-config', 'backup-config', 'write-config', 'plugin-root', 'default-branch', 'run-hook', 'query-pr', 'new-branch-id', 'npm i -g speccode']) {
     assert.ok(anchor.includes(tok), `anchor missing: ${tok}`);
   }
   for (const banned of ['speccode.mjs <', 'CLAUDE_PLUGIN_ROOT', 'node plugins/']) {

@@ -24,12 +24,16 @@ const skillsDir = join(ROOT, 'skills');
 const skill = (name) => readFileSync(join(skillsDir, name, 'SKILL.md'), 'utf8');
 const countIn = (md, s) => md.split(s).length - 1;
 
-const RETIRED_VERBS = ['reconcile', 'write-state', 'delete-state', 'lint-state', 'feature-progress', 'read-memory', 'write-memory', 'list-memory', 'purge-memory', 'rename-memory'];
-const FINAL_VERBS = ['backup-config', 'contract-version', 'default-branch', 'detect-remote', 'new-branch-id', 'parse-branch', 'plugin-root', 'query-pr', 'read-config', 'repo-merge-config', 'resolve-speccode-dir', 'resolve-worktree-dir', 'run-hook', 'write-config'].sort();
+const RETIRED_VERBS = ['reconcile', 'write-state', 'delete-state', 'lint-state', 'feature-progress', 'read-memory', 'write-memory', 'list-memory', 'purge-memory', 'rename-memory', 'resolve-speccode-dir', 'resolve-worktree-dir', 'detect-remote'];
+const FINAL_VERBS = ['backup-config', 'contract-version', 'default-branch', 'new-branch-id', 'parse-branch', 'plugin-root', 'query-pr', 'read-config', 'repo-merge-config', 'run-hook', 'write-config'].sort();
 const ORCHESTRATION = ['creating-feature', 'creating-worktree', 'finishing-worktree', 'finishing-feature'];
 const DOC_FLOW = ['applying', 'archiving', 'brainstorming', 'executing-plans', 'proposing', 'subagent-driven-development', 'syncing', 'writing-plans'];
-const GATE = '本命令依赖编排引擎(分支编号 / PR / 清理),lite 模式不可用;已中止,未做任何改动';
-const BIND = '`git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出)';
+// the lite refusal names the engine capabilities the command needs (branch numbering; the PR only for finishing-feature):
+// clean-up is plain git scoped by the config's worktree_dir path rule
+const GATE_REASON = { 'creating-feature': '分支编号', 'creating-worktree': '分支编号', 'finishing-worktree': '分支编号', 'finishing-feature': '分支编号 / PR' };
+const gateOf = (name) => `本命令依赖编排引擎(${GATE_REASON[name]}),lite 模式不可用;已中止,未做任何改动`;
+// the whole sentence, <W> definition included (lite-engine-docs): F is bound with git rev-parse and nothing else
+const BIND = '`git rev-parse --abbrev-ref HEAD` 取当前分支为 F(须为 `<type>/<slug>` 形态,否则报错退出;下文 hook 载荷里的 `<W>` 即 F)';
 const proseOf = (md) => md.replace(/^---[\s\S]*?---\n/, '').replace(/^>.*\n/gm, '');
 
 function runCli(cwd, ...args) {
@@ -62,11 +66,11 @@ const ANCHOR = [
   '> **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:',
   '>',
   '> - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)',
-  "> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)",
-  '> - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用',
+  '> - `write-config` → 仅 init / reset:手写或手改 config(JSON 数行,可 review);其余写类 verb 不可用',
   "> - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)",
   "> - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`",
   '> - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)',
+  '> - `backup-config` → `cp` 主仓根 `.speccode/config.json` 为同目录 `config.json.bak.<timestamp>`(时间戳同引擎:`date -u +%Y-%m-%dT%H-%M-%S.000Z`,文件名即时间序;只保留最新 5 份;config 不存在则跳过)',
   '> - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑',
 ].join('\n');
 function walk(dir) {
@@ -81,10 +85,10 @@ function walk(dir) {
 // ---------------------------------------------------------------- engine: the terminal sets
 
 test('the verb table, the tool table and STDIN_MODE are the terminal sets', () => {
-  assert.deepEqual(Object.keys(VERBS).sort(), FINAL_VERBS, 'exactly the 14 verbs remain');
-  assert.deepEqual(Object.keys(TOOL_META).sort(), FINAL_VERBS.filter((v) => v !== 'plugin-root'), 'exactly the 13 tools remain');
+  assert.deepEqual(Object.keys(VERBS).sort(), FINAL_VERBS, 'exactly the 11 verbs remain');
+  assert.deepEqual(Object.keys(TOOL_META).sort(), FINAL_VERBS.filter((v) => v !== 'plugin-root'), 'exactly the 10 tools remain');
   assert.deepEqual(STDIN_MODE, { 'write-config': 'payload', 'run-hook': 'fragment' }, 'only write-config reads a payload');
-  assert.equal(CONTRACT_VERSION, 3, 'the contract was bumped for the removed verbs and tools');
+  assert.equal(CONTRACT_VERSION, 4, 'the contract was bumped for the removed verbs and tools (3 for state/memory, 4 for the convenience verbs)');
   for (const [name, meta] of Object.entries(TOOL_META)) {
     for (const [key, prop] of Object.entries(meta.inputSchema.properties)) assert.ok(!Object.prototype.hasOwnProperty.call(prop, 'default'), `${name}.${key} carries no schema default (applyDefaults is gone)`);
   }
@@ -112,11 +116,11 @@ test('the lib modules for state, reconcile and memory are gone with their helper
   assert.ok(!readFileSync(join(ROOT, 'lib/mcp.mjs'), 'utf8').includes('import { VERBS,'), 'mcp.mjs imports only STDIN_MODE from the verb table');
 });
 
-test('contract-version reports 3 through the CLI', (t) => {
+test('contract-version reports 4 through the CLI', (t) => {
   const repo = makeRepo();
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   const r = runCli(repo, 'contract-version', '--cwd', repo);
-  assert.equal(r.json.contractVersion, 3);
+  assert.equal(r.json.contractVersion, 4);
 });
 
 // ---------------------------------------------------------------- plugin-wide sweep
@@ -154,16 +158,18 @@ test('the lite anchor is one identical nine-line block in every engine-calling s
   assert.equal(anchors.size, 1, `anchor blocks must be byte-identical, found ${anchors.size} variants`);
   const anchor = [...anchors][0];
   assert.equal(anchor, ANCHOR, 'the anchor is exactly these nine lines');
-  for (const tok of ['command -v speccode', '`read-config` →', '`resolve-worktree-dir` → 取 config 的 `worktree_dir`', '`write-config` → 仅 init', '`plugin-root` →', '`default-branch` →', '`run-hook` → 静默跳过', '`query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**', 'npm i -g speccode']) {
+  for (const tok of ['command -v speccode', '`read-config` →', '`backup-config` → `cp`', '`write-config` → 仅 init', '`plugin-root` →', '`default-branch` →', '`run-hook` → 静默跳过', '`query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**', 'npm i -g speccode']) {
     assert.ok(anchor.includes(tok), `anchor must contain: ${tok}`);
   }
-  for (const gone of ['read-memory', 'write-memory', 'list-memory', 'reconcile', 'state 读写']) assert.ok(!anchor.includes(gone), `anchor no longer mentions ${gone}`);
+  for (const gone of ['read-memory', 'write-memory', 'list-memory', 'reconcile', 'state 读写', 'resolve-worktree-dir']) assert.ok(!anchor.includes(gone), `anchor no longer mentions ${gone}`);
 });
 
-test('the four orchestration commands refuse lite with the new reason and no state wording', () => {
+test('the four orchestration commands refuse lite with their own true reason and no state wording', () => {
   for (const name of ORCHESTRATION) {
     const md = skill(name);
-    assert.ok(md.includes(GATE), `${name} refuses lite with the new reason`);
+    assert.ok(md.includes(gateOf(name)), `${name} refuses lite with the reason that is true for it`);
+    assert.ok(!md.includes('/ 清理)'), `${name} does not present clean-up as an engine dependency`);
+    if (name !== 'finishing-feature') assert.ok(!md.includes('引擎(分支编号 / PR'), `${name} does not claim to need a PR`);
     assert.ok(!md.includes('(state/对账/PR)'), `${name} dropped the state/对账 reason`);
     assert.ok(md.includes('并中止(不做任何 git 操作)'), `${name} aborts without any git operation`);
     assert.ok(!/git\/state/.test(md), `${name} no longer mentions git/state operations`);
@@ -351,14 +357,15 @@ test('status has no transitional block and runs identically in lite', () => {
   assert.ok(col !== -1 && own !== -1 && col < own, 'status consults the branch column before the checklist path: a single sub-change inherits its parent checklist at its own slug path');
   assert.ok(!md.includes('未做对账与状态推进'), 'the lite declaration is gone');
   const invoked = [...new Set([...proseOf(md).matchAll(/speccode ([a-z-]+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(invoked, ['default-branch', 'read-config', 'resolve-worktree-dir'], 'status needs three read verbs only');
+  assert.deepEqual(invoked, ['default-branch', 'read-config'], 'status needs two read verbs only');
 });
 
 test('reset checks in-flight worktrees by path and treats state and memory as retired directories', () => {
   const md = skill('reset');
   for (const kept of [
-    '扫描 `git worktree list --porcelain` 里路径位于 `resolve-worktree-dir` 解析结果之下、且不是 `<worktree_dir>/test/` 的 worktree(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径,`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;比较前两边取 realpath):存在 → 报错「检测到在飞 worktree(<分支名>),请先 /speccode:finishing-worktree 完成并清理」,退出;没有 → 允许。',
-    '仅处理路径位于 `resolve-worktree-dir` 解析目录之下的 worktree',
+    '扫描 `git worktree list --porcelain` 里路径位于 `<worktree_dir>`(= config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`;键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值)之下、且不是 `<worktree_dir>/test/` 的 worktree(`<worktree_dir>` 为相对路径时按 `<主仓根>` 解析成绝对路径;比较前两边取 realpath):存在 → 报错「检测到在飞 worktree(<分支名>),请先 /speccode:finishing-worktree 完成并清理子变更,或经 /speccode:finishing-feature 收尾 feature」,退出;没有 → 允许。',
+    '1. `<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;`speccodeDir` = `<主仓根>/.speccode`。',
+    '仅处理路径位于 `<worktree_dir>`(= config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`;键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值)之下的 worktree',
     '询问是否整体清理 `.speccode/state/` 与 `.speccode/memory/`(已退役机制的遗留目录,存在时才问)',
     ';用户确认才 `rm -rf`)', '以及 `.speccode/sdd/`、`.speccode/brainstorm/`(visual companion 产物)', '其余(宿主环境自建)原样保留并说明', '+ `git branch -D <branch>`',
   ]) assert.ok(md.includes(kept), `reset must say: ${kept}`);

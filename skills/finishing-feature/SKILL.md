@@ -6,18 +6,18 @@ description: "Finish a feature: gate on the checklist (every row done with a Spe
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
-> - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
+> - `write-config` → 仅 init / reset:手写或手改 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
+> - `backup-config` → `cp` 主仓根 `.speccode/config.json` 为同目录 `config.json.bak.<timestamp>`(时间戳同引擎:`date -u +%Y-%m-%dT%H-%M-%S.000Z`,文件名即时间序;只保留最新 5 份;config 不存在则跳过)
 > - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 feature 的终局:归档清单,feature 分支 → trunk 一次 PR,清理 feature worktree。在 **feature worktree** 内运行(旧式集成分支则在主仓检出上运行)。支持 `--resume`;**没有挂起状态字段**——每次运行都从 git 与 PR 状态推导进度。
 
 ## 前置
 
-0. **lite 门**:按「引擎可用性」锚点段探测;引擎缺失 → 打印「本命令依赖编排引擎(分支编号 / PR / 清理),lite 模式不可用;已中止,未做任何改动」并中止(不做任何 git 操作)。
+0. **lite 门**:按「引擎可用性」锚点段探测;引擎缺失 → 打印「本命令依赖编排引擎(分支编号 / PR),lite 模式不可用;已中止,未做任何改动」并中止(不做任何 git 操作)。
 1. `speccode read-config --cwd .` 加载 config;为 null → 提示先 `/speccode:init` 并退出。
 2. 当前检出的分支经 `speccode parse-branch --cwd . --branch <当前分支>` 解析,`kind` MUST 为 `feature`(编号 feature)或 `legacy`(旧式集成分支);`kind` 为 `sub` → 报错「本命令完成的是 feature,不是子变更;子变更用 finishing-worktree」并退出;`ok:false`(如 trunk)或其他 `kind` → 同样报错并退出。下文记当前分支为 `<feature 分支>`,其 slug 段为 `<父 slug>`(编号 feature 即 `<父编号>-<父标题>`)。本命令始终在 feature 的检出里运行:feature worktree 与分支已随收尾删除时,无法再对它运行——「已交付」以 trunk 上的合并提交为准,不需要重跑。
 3. `<feature 分支>` = `git rev-parse --abbrev-ref HEAD`(本命令在 feature 的检出上运行:编号 feature 在它的 worktree 里,旧式集成分支在主仓;第 2 步已拒绝子变更分支)。

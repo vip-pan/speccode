@@ -39,7 +39,7 @@ test('runVerb guards payload verbs against a non-object payload', () => {
 
 test('runVerb converts handler throws into ok:false', () => {
   // git() throws for a non-existent cwd (spawnSync status null → code 1).
-  const r = runVerb('resolve-speccode-dir', { cwd: '/nonexistent/dir/for/speccode/test' });
+  const r = runVerb('read-config', { cwd: '/nonexistent/dir/for/speccode/test' });
   assert.equal(r.ok, false);
   assert.match(r.error, /git rev-parse/);
 });

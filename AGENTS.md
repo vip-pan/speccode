@@ -6,7 +6,7 @@ This file provides guidance to coding agents (Claude Code, Codex, and other CLI 
 
 speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` slash 命令固化「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化 + SDD 方法论(探索/文档/计划/子代理执行/评审)+ hooks」工作流。它管理**双层分支拓扑**:每个需求一个 feature 分支(git worktree,只放清单文档,不再占用主仓检出的 HEAD),实现全部在从 feature 分支切出的子变更 worktree;spec 文档(`speccode/`)在所有分支 tracked,随 PR 链路上 trunk。SDD 方法论命令自包含移植自 superpowers(v6.2.0),目标项目零外部依赖。
 
-完整设计文档见 `docs/DESIGN.md`(定位、命令快速参考表、双层分支拓扑图、风险 R1-R13)。README / DESIGN 中 state、memory、对账的相关内容待 `lite-engine-docs` 重写,其间以本文与 `speccode/spec/` 为准。规格主档在 `speccode/spec/`(capability 目录以该目录现状为准),归档在 `speccode/archive/`。
+完整设计文档见 `docs/DESIGN.md`(定位、命令快速参考表、双层分支拓扑图、清单即簿记、完整引擎与 lite 模式、风险 R1-R15)。门面文档(README ×2、DESIGN ×2、CONTRIBUTING、`support/`)由 `tests/docs-alignment.test.mjs` 守卫:README / DESIGN 两版逐段对齐、四份命令表恰为 23 个命令、六处均不含退役词汇与版本号 / 测试数量字面量、四份门面文档每条链接可解析、hooks 表与各 skill 的调用点一致。规格主档在 `speccode/spec/`(capability 目录以该目录现状为准),归档在 `speccode/archive/`。
 
 文档分工:根 `README.md`(英文)/ `README_CN.md`(中文)是 marketplace 用户门面,`docs/DESIGN.md`(英文)/ `docs/DESIGN_CN.md`(中文)是插件设计文档,本文件(AGENTS.md)是开发文档(不翻译)。本仓库是**单仓三合一**:仓库根即插件根,同时是 marketplace 仓(`.claude-plugin/` 内 `plugin.json` 与 `marketplace.json` 并存,`marketplace.json` 的 `plugins[0].source` 为 `"./"`)。仓库根另有五个多宿主 adapter 目录(`.codex-plugin/`、`.kimi-plugin/`、`.zcode-plugin/`、`.opencode/`、`.pi/`,分发配置而非自用工具,惰性不进打包声明;adapter 职责 = 注册 skills;MCP server 为宿主侧用户配置,接线指引在 `references/host-mapping/` 各文档「MCP 注册」节)与 `scripts/install-shim.sh`(非 CC 宿主的 PATH shim 安装器);宿主映射文档在 `references/host-mapping/`(总览见该目录 README)。
 
@@ -58,7 +58,7 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 
 ### 关键不变量(跨文件才能看清)
 
-- **原子写**:所有 `.speccode/config.json` 写入必须走 `atomic.writeJsonAtomic`(临时文件 `${path}.${pid}.tmp` + `renameSync`)。命令层通过 `write-config` verb 间接调用,**绝不手写 JSON 文件**。
+- **原子写**:所有 `.speccode/config.json` 写入必须走 `atomic.writeJsonAtomic`(临时文件 `${path}.${pid}.tmp` + `renameSync`)。命令层通过 `write-config` verb 间接调用,**绝不手写 JSON 文件**(唯一例外:lite 模式下 init / reset 按锚点段手写或手改 config,见下方「lite 边界」)。
 
 - **仓库根定位**:`lib/verbs.mjs` 的 `repoRoot()`(`bin/speccode.mjs` 与 MCP 前端共用)用 `git rev-parse --path-format=absolute --git-common-dir` + `dirname` 定位仓库根(**不是** `--show-toplevel`)。这是为了让 `finishing-worktree` 等从 linked worktree 内运行的命令也能解析到主仓的 `.speccode/`。改这里要保持主仓与 worktree 两种 cwd 都正确。
 
@@ -85,6 +85,7 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 - **SDD 工作区 show-toplevel(有意差异)**:主仓根统一用 `--git-common-dir` 定位,**唯独** SDD 工作区(`.speccode/sdd/<plan>/`)归属**当前 worktree 根**,用 `git rev-parse --show-toplevel`(见 `skills/subagent-driven-development/scripts/sdd-plan.mjs`)——这样 sdd/ 工件随 `git worktree remove` 一并清理。两处定位方式不同是刻意的,别"统一"。
 
 - **写 verb 必须 `--json-stdin`**:带 payload 的写 verb `write-config` 强制要求 `--json-stdin`,从 stdin 读 JSON;缺省直接 `{ok:false,error}`。带片段的 `run-hook` 不受此约束:stdin 是管道时读取可选的 JSON 片段,没有管道则按空片段运行,结果恒为 `ok:true`。命令层不许用 argv 传长 JSON。MCP 前端的等效形式是 tool 参数 `payload`;两前端对同一 payload 的落盘结果一致。
+- **lite 边界**:只有 creating-feature / creating-worktree / finishing-worktree / finishing-feature 四个命令在无引擎时中止,拒绝语按命令如实,只列引擎能力(分支编号;finishing-feature 另需 PR——清理按 `worktree_dir` 的路径规则进行,是纯 git);其余命令可用:带锚点段的经降级表降级,零引擎调用的 skill 本就无锚点(status、testing、init、reset 在 lite 下完整运行:init 跳过 squash 探测,reset 手改 config)。锚点段 9 行(`write-config` 行的手写例外为「仅 init / reset」,`backup-config` → `cp` 降级行带与引擎同格式的时间戳)在 21 个 skill 逐字一致;`<worktree_dir>` 不在降级表里。引擎终集 11 个 verb(`backup-config` / `contract-version` / `default-branch` / `new-branch-id` / `parse-branch` / `plugin-root` / `query-pr` / `read-config` / `repo-merge-config` / `run-hook` / `write-config`)、10 个 MCP tool、契约版本 4;`<worktree_dir>` 由命令直接读 config(缺省 `.speccode/worktrees`),没有 verb——引擎模式与 lite 同一规则。
 
 ## 测试约定
 

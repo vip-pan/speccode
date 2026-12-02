@@ -18,21 +18,28 @@ function runCli(cwd, ...args) {
   return { code: r.status, json: JSON.parse(r.stdout.trim()) };
 }
 
+test('read-config resolves the main repo root from inside a linked worktree', (t) => {
+  const repo = realpathSync(makeRepo());
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const w = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
+    { cwd: repo, input: JSON.stringify({ version: 3, initialized_at: '2026-01-01T00:00:00.000Z', worktree_dir: '.wt' }), encoding: 'utf8' });
+  assert.equal(w.status, 0);
+  const wtPath = join(repo, '.wt', 'probe');
+  mkdirSync(join(repo, '.wt'), { recursive: true });
+  const add = spawnSync('git', ['worktree', 'add', wtPath, '-b', 'worktree-probe', 'HEAD'], { cwd: repo, encoding: 'utf8' });
+  assert.equal(add.status, 0, add.stderr);
+  const { code, json } = runCli(wtPath, 'read-config', '--cwd', wtPath);
+  assert.equal(code, 0);
+  assert.ok(json.config, 'the main repo config is found from a linked worktree (root = dirname of --git-common-dir)');
+  assert.equal(json.config.worktree_dir, '.wt', 'the config of the main repository is found from a linked worktree (root = dirname of --git-common-dir)');
+});
+
 test('parseArgs handles --k v, --k=v, and bool flags', () => {
   const { verb, flags } = parseArgs(['query-pr', '--cwd', '/x', '--json=1', '--force']);
   assert.equal(verb, 'query-pr');
   assert.equal(flags.cwd, '/x');
   assert.equal(flags.json, '1');
   assert.equal(flags.force, true);
-});
-
-test('resolve-speccode-dir returns <gitroot>/.speccode', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'resolve-speccode-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.equal(json.speccodeDir, join(realpathSync(repo), '.speccode'));
-  rmSync(repo, { recursive: true, force: true });
 });
 
 test('unknown verb returns ok:false and exit 1', () => {
@@ -66,24 +73,6 @@ test('write-config passes a legacy language key through untouched (field retired
   assert.equal(r.status, 0);
   const saved = JSON.parse(readFileSync(join(repo, '.speccode', 'config.json'), 'utf8'));
   assert.equal(saved.language, 'not a tag!');
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-speccode-dir inside a linked worktree resolves to the main repo .speccode', () => {
-  const repo = realpathSync(makeRepo());
-  const wtPath = join(repo, '.claude', 'worktrees', 'wt-probe');
-  mkdirSync(join(repo, '.claude', 'worktrees'), { recursive: true });
-  const add = spawnSync('git',
-    ['worktree', 'add', wtPath, '-b', 'worktree-probe', 'HEAD'],
-    { cwd: repo, encoding: 'utf8' });
-  assert.equal(add.status, 0, add.stderr);
-
-  const { code, json } = runCli(wtPath, 'resolve-speccode-dir', '--cwd', wtPath);
-  assert.equal(code, 0);
-  assert.ok(json.ok);
-  assert.equal(json.speccodeDir, join(repo, '.speccode'));
-
-  spawnSync('git', ['worktree', 'remove', wtPath, '--force'], { cwd: repo, encoding: 'utf8' });
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -121,26 +110,6 @@ test('write-config without --json-stdin returns ok:false and exit 1', () => {
   const json = JSON.parse(r.stdout.trim());
   assert.equal(json.ok, false);
   assert.ok(json.error.includes('--json-stdin'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-worktree-dir returns default when config lacks the key', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual({ dir: json.dir, source: json.source },
-    { dir: '.speccode/worktrees', source: 'default' });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-worktree-dir returns config value when present', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: '.wt' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const { code, json } = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual({ dir: json.dir, source: json.source }, { dir: '.wt', source: 'config' });
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -280,44 +249,6 @@ test('run-hook with invalid JSON stdin still exits 0 and surfaces a warning', ()
   assert.equal(json.hook.ran, false);
   assert.equal(json.hook.ok, true);
   assert.ok(json.hook.warning.includes('stdin fragment ignored'));
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-worktree-dir: 仓库外 worktree_dir → ignore.scope outside(无 fatal)', () => {
-  const repo = makeRepo();
-  const outside = mkdtempSync(join(tmpdir(), 'speccode-outside-'));
-  const w = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: outside }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const { code, json } = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.equal(json.ok, true);
-  assert.equal(json.dir, outside);
-  assert.deepEqual(json.ignore, { scope: 'outside' });
-  rmSync(outside, { recursive: true, force: true });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-worktree-dir: 仓库内未忽略 → ignore inside+ignored:false', () => {
-  const repo = makeRepo();
-  const w = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: '.wt' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const { code, json } = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.ignore, { scope: 'inside', ignored: false });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('resolve-worktree-dir: 仓库内已忽略 → ignore inside+ignored:true', () => {
-  const repo = makeRepo();
-  commitFile(repo, '.gitignore', '.wt/\n', 'ignore .wt');
-  const w = spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'],
-    { cwd: repo, input: JSON.stringify({ version: 2, worktree_dir: '.wt' }), encoding: 'utf8' });
-  assert.equal(w.status, 0);
-  const { code, json } = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json.ignore, { scope: 'inside', ignored: true });
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -512,15 +443,15 @@ test('skills 交互语言守卫:无「全程中文交互」硬指令', () => {
 test('bin/speccode wrapper 可执行且与 node 直调输出一致', () => {
   const repo = makeRepo();
   const wrapper = join(__dirname, '..', 'bin', 'speccode');
-  const viaWrapper = spawnSync(wrapper, ['resolve-speccode-dir', '--cwd', repo], { encoding: 'utf8' });
-  const viaNode = spawnSync('node', [BIN, 'resolve-speccode-dir', '--cwd', repo], { encoding: 'utf8' });
+  const viaWrapper = spawnSync(wrapper, ['read-config', '--cwd', repo], { encoding: 'utf8' });
+  const viaNode = spawnSync('node', [BIN, 'read-config', '--cwd', repo], { encoding: 'utf8' });
   assert.equal(viaWrapper.status, 0, `wrapper exit ${viaWrapper.status}: ${viaWrapper.stderr}`);
   assert.equal(viaWrapper.stdout.trim(), viaNode.stdout.trim(), 'wrapper 与 node 直调输出必须一致');
 
   // 符号链接 shim:非 CC 宿主的 PATH shim 可以 symlink 到本 wrapper,$0 必须解析到真实位置
   const shimDir = mkdtempSync(join(tmpdir(), 'speccode-shim-'));
   symlinkSync(wrapper, join(shimDir, 'speccode'));
-  const viaShim = spawnSync(join(shimDir, 'speccode'), ['resolve-speccode-dir', '--cwd', repo], { encoding: 'utf8' });
+  const viaShim = spawnSync(join(shimDir, 'speccode'), ['read-config', '--cwd', repo], { encoding: 'utf8' });
   assert.equal(viaShim.status, 0, `symlink shim exit ${viaShim.status}: ${viaShim.stderr}`);
   assert.equal(viaShim.stdout.trim(), viaNode.stdout.trim(), 'symlink shim 与 node 直调输出必须一致');
 
@@ -559,8 +490,6 @@ test('含未知键的 config 不报错且被忽略', () => {
     JSON.stringify({ version: 3, initialized_at: '2026-10-14T00:00:00.000Z', trunk: 'main', host: 'zcode' }));
   const rc = runCli(repo, 'read-config', '--cwd', repo);
   assert.equal(rc.code, 0, 'read-config 对遗留 host 字段 MUST NOT 报错');
-  const wt = runCli(repo, 'resolve-worktree-dir', '--cwd', repo);
-  assert.equal(wt.code, 0, 'resolve-worktree-dir 对遗留 host 字段 MUST NOT 报错');
   rmSync(repo, { recursive: true, force: true });
 });
 
@@ -667,7 +596,7 @@ test('creating-feature no longer checks out, pushes or adopts memory; it uses th
   for (const gone of ['git checkout -b', 'git push', 'rename-memory', 'list-memory', 'write-memory', '`_exploring/']) {
     assert.ok(!prose.includes(gone), `creating-feature must not instruct retired behaviour: ${gone}`);
   }
-  for (const kept of ['speccode new-branch-id --cwd .', 'speccode parse-branch --cwd . --branch', 'speccode default-branch --cwd .', 'speccode resolve-worktree-dir --cwd .',
+  for (const kept of ['speccode new-branch-id --cwd .', 'speccode parse-branch --cwd . --branch', 'speccode default-branch --cwd .', '`<worktree_dir>` = config 的 `worktree_dir` 字段(缺省 `.speccode/worktrees`;键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值)',
     'git -C <主仓根> worktree add', '否则取 `<主仓根>/<worktree_dir>/<分支名>`', '**预填子变更状态表**', '| — | — | planned |',
     'feature-template.md', 'speccode/features/', 'onFeatureCreated', '不要求当前检出在']) {
     assert.ok(prose.includes(kept), `creating-feature must say: ${kept}`);
@@ -1433,7 +1362,7 @@ test('testing keeps the shell out of the test worktree, anchors every path, and 
     '其他 speccode 命令 MUST NOT 在测试 worktree 里运行',
     'git -C <主仓根> show <feature 分支>:speccode/features/<父 slug>/feature.md',
     '分支名等于 `<feature 分支>` 的那一行 → `<写回位置>` = 该 worktree 的路径',
-    'speccode resolve-worktree-dir --cwd .',
+    '`<worktree_dir>` = config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`',
     'speccode default-branch --cwd .', 'speccode read-config --cwd .',
     'MUST NOT 自动删除',
     // the repo-root definition is the engine's (git-common-dir), so it is right from a linked worktree too
@@ -1683,7 +1612,7 @@ test('status is a read-only, location-aware report derived from git and the chec
     '不含表头与分隔行', '(`testing` 行且分支仍在 → 测试通过后 `/speccode:finishing-worktree`,或重跑 `/speccode:testing`;', '分支列为 `—` 的行视为无 trailer',
     
     '(分支名在该 feature 清单分支列里的)', '里分支名等于清单分支列的那些,各自路径', '`git -C <主仓根> branch --merged <测试分支>` 与各在飞 feature 清单分支列的交集',
-    '存在则列出它已包含的在飞子变更分支', '没有 → 「未检出」', '`<default-branch>` 与 `<worktree_dir>` 按锚点段降级', ',没有标签 = feature 级——',
+    '存在则列出它已包含的在飞子变更分支', '没有 → 「未检出」', '`<default-branch>` 按锚点段降级;`<worktree_dir>` 直接读 config', ',没有标签 = feature 级——',
     '`<子 slug>`(编号路径 = `<父编号>-<子标题>`,旧式 = `<当前 slug>`)', '每个 `done` 行是否有 trailer', '每个在飞 feature(第 4 步)一行', '5. **落地判定**:',
     '(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<slug>`;`<父编号>` = `<父 slug>` 开头的 8 位十六进制)', '有未落地行 → 推进其文档链、`/speccode:testing`、`/speccode:finishing-worktree`(',
     '`testing` → 测试分支里,通过后 `/speccode:finishing-worktree`;',
@@ -1696,7 +1625,7 @@ test('status is a read-only, location-aware report derived from git and the chec
   //     the previous text's own phrase ("经一次纠正性 write-state 修复") and write-config through
   assert.equal((md.match(/^>.*\n/gm) || []).length, 9, 'the only blockquote is the anchor');
   const invoked = [...new Set([...body.matchAll(/speccode ([a-z-]+)/g)].map((m) => m[1]))].sort();
-  assert.deepEqual(invoked, ['default-branch', 'read-config', 'resolve-worktree-dir'], 'status invokes only read verbs');
+  assert.deepEqual(invoked, ['default-branch', 'read-config'], 'status invokes only read verbs');
   assert.ok(!/write-state|write-memory|write-config|backup-config|delete-state|rename-memory/.test(body), 'no write verb is named at all');
   assert.ok(!/pending_operation/.test(body), 'status no longer renders pending_operation');
   assert.ok(!/feature-progress/.test(body), 'status derives progress from the checklist, not from feature-progress');
@@ -1952,27 +1881,6 @@ test('in-flight features are the local branches that carry a checklist, wherever
   assert.deepEqual(checkedOut.filter((b) => a.rows.some((r) => r.branch === b)), [cart]);
   for (const d of [aDir, cartDir, bDir, dDir]) sh(repo, 'worktree', 'remove', '--force', d);
   for (const b of [cart, A, B, C, D]) sh(repo, 'branch', '-D', b);
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('detect-remote without origin: ok, empty url, guess none, not installed', () => {
-  const repo = makeRepo();
-  const { code, json } = runCli(repo, 'detect-remote', '--cwd', repo);
-  assert.equal(code, 0);
-  assert.deepEqual(json, { ok: true, remote: 'origin', url: '', prToolGuess: 'none', installed: false });
-  rmSync(repo, { recursive: true, force: true });
-});
-
-test('detect-remote with a github origin and gh on PATH: guess gh, installed true', () => {
-  const repo = makeRepo();
-  spawnSync('git', ['remote', 'add', 'origin', 'https://github.com/acme/widgets.git'], { cwd: repo });
-  const bin = mkdtempSync(join(tmpdir(), 'fakebin-'));
-  writeFileSync(join(bin, 'gh'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  const r = spawnSync('node', [BIN, 'detect-remote', '--cwd', repo],
-    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
-  assert.deepEqual(JSON.parse(r.stdout.trim()),
-    { ok: true, remote: 'origin', url: 'https://github.com/acme/widgets.git', prToolGuess: 'gh', installed: true });
-  rmSync(bin, { recursive: true, force: true });
   rmSync(repo, { recursive: true, force: true });
 });
 

@@ -6,21 +6,21 @@ description: "Test in-flight sub-changes together before they land: real-merge t
 > **引擎可用性(lite 探测)**:命令开始时运行 `command -v speccode`——在场则一切照本命令正文调用引擎;不在场(lite 模式)则本命令内的 `speccode <verb>` 调用按下列降级表替换,其余步骤照常执行:
 >
 > - `read-config` → `cat "$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")/.speccode/config.json"`(主仓根定位;文件缺失 = 未初始化,按各命令的未初始化分支处理)
-> - `resolve-worktree-dir` → 取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根)
-> - `write-config` → 仅 init:手写最小 config(JSON 数行,可 review);其余写类 verb 不可用
+> - `write-config` → 仅 init / reset:手写或手改 config(JSON 数行,可 review);其余写类 verb 不可用
 > - `plugin-root` → 本 skill 目录的上两级(`<skill base>/../..`;宿主加载 skill 时报告的 base directory)
 > - `default-branch` → `git symbolic-ref --short refs/remotes/origin/HEAD`(剥 `origin/` 前缀),失败则依次 `git rev-parse --verify -q refs/heads/main`、`refs/heads/master`,全败兜底 `main`
 > - `run-hook` → 静默跳过(hook 本为 warn-only,lite 等价)
+> - `backup-config` → `cp` 主仓根 `.speccode/config.json` 为同目录 `config.json.bak.<timestamp>`(时间戳同引擎:`date -u +%Y-%m-%dT%H-%M-%S.000Z`,文件名即时间序;只保留最新 5 份;config 不存在则跳过)
 > - `query-pr` / `repo-merge-config` / `new-branch-id` / `parse-branch` → **编排不可用**:lite 模式不支持并行编排;依赖之的命令中止并提示安装引擎(`npm i -g speccode` 或宿主 PATH shim)后重跑
 
 把在飞的子变更**真实合并**进一个基于 trunk、可丢弃、可随时重建的测试分支,在 speccode 自管的测试 worktree 里按清单记录的测试来源做集成测试。位于 archiving 与 finishing-worktree 之间,可选;测试通过后再逐个 `/speccode:finishing-worktree`。参数:`--ask`(重新询问测试来源与命令)、`--clean`(只移除测试 worktree 与分支)。测试分支永远不是事实来源——冲突与修复回到子变更 worktree 与 feature 分支解决。
 
 ## 前置
 
-0. **lite 门**:按「引擎可用性」锚点段探测;lite 模式下本命令照常运行(核心是纯 git):`<worktree_dir>` 按锚点段降级(直接取 config 的 `worktree_dir`,缺省 `.speccode/worktrees`,相对仓库根)。
+0. **lite 门**:按「引擎可用性」锚点段探测;lite 模式下本命令照常运行(核心是纯 git):`<worktree_dir>` 直接取 config 的 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根;两种模式同一规则,不经锚点段,见第 3 步)。
 1. `speccode read-config --cwd .` 加载 config;为 null → 提示先 `/speccode:init` 并退出。
 2. **判定 feature**(`<主仓根>` 的取法见第 3 步):当前分支被某个在飞 feature 的清单「子变更状态表」分支列收录(先看这一条:单子变更沿用父标题,它的 worktree 在同一个路径下带着父清单的副本,按清单路径会误判成 feature;在飞 feature 的发现规则同 `/speccode:status` 总览——本地分支上带清单、且不出现在任何清单分支列的)→ `<feature 分支>` = 那个 feature(在子变更 worktree 里运行;多于一个 → 列出请用户选);否则当前检出的分支带清单(`git -C <主仓根> cat-file -e <当前分支>:speccode/features/<slug>/feature.md`,`<slug>` = 分支名 `/` 之后的部分)→ `<feature 分支>` = 当前分支;否则列出在飞 feature 让用户选,没有 → 报错「没有在飞的 feature」并退出。
-3. 取主仓根与 worktree 根:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;`speccode resolve-worktree-dir --cwd .` 取 `dir` 记作 `<worktree_dir>`(约定相对**仓库根**;git 把相对路径解析到当前工作目录,所以下文凡向 git 传路径一律 `git -C <主仓根>` 与绝对路径);`speccode default-branch --cwd .` 取 `branch` 记作 `<default-branch>`。`<测试 worktree>` = `<worktree_dir>/test/` 的绝对路径(`worktree_dir` 相对时是 `<主仓根>/<worktree_dir>/test/`,绝对时是 `<worktree_dir>/test/`);`<测试分支>` = `test/<default-branch>`。
+3. 取主仓根与 worktree 根:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;`<worktree_dir>` = config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`(键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值)(约定相对**仓库根**;git 把相对路径解析到当前工作目录,所以下文凡向 git 传路径一律 `git -C <主仓根>` 与绝对路径);`speccode default-branch --cwd .` 取 `branch` 记作 `<default-branch>`。`<测试 worktree>` = `<worktree_dir>/test/` 的绝对路径(`worktree_dir` 相对时是 `<主仓根>/<worktree_dir>/test/`,绝对时是 `<worktree_dir>/test/`);`<测试分支>` = `test/<default-branch>`。
 4. **读清单**(只读,从 feature 分支上读):`<父 slug>` = `<feature 分支>` 的 slug 段;`git -C <主仓根> show <feature 分支>:speccode/features/<父 slug>/feature.md`。文件不存在 → 报错「该 feature 没有清单文档,请先在 feature 分支上建立」并退出。解析出「子变更状态表」与「约定」段的「测试来源」「测试命令」两条(两条缺失不报错,留给「测试约定」处理)。
 5. **写回位置**(回写清单时用):`git -C <主仓根> worktree list --porcelain` 里分支名等于 `<feature 分支>` 的那一行 → `<写回位置>` = 该 worktree 的路径(旧式集成分支就是主仓检出本身);没有 → 报错「feature 分支没有检出,无法回写清单」并打印 `git -C <主仓根> worktree add <worktree_dir>/<feature 分支> <feature 分支>`,退出。
 

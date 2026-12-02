@@ -1,15 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  detectPrToolFromUrl, createPrArgs, queryPrArgs, parsePrState, queryPrState,
+  createPrArgs, queryPrArgs, parsePrState, queryPrState,
   repoMergeConfig, isSquashOnly,
 } from '../lib/prtool.mjs';
-
-test('detectPrToolFromUrl maps hosts', () => {
-  assert.equal(detectPrToolFromUrl('git@github.com:foo/bar.git'), 'gh');
-  assert.equal(detectPrToolFromUrl('https://gitlab.com/foo/bar.git'), 'glab');
-  assert.equal(detectPrToolFromUrl('git@bitbucket.org:foo/bar.git'), 'none');
-});
 
 test('createPrArgs for gh', () => {
   const args = createPrArgs('gh', { base: 'display', head: 'feature/x', title: 'T', body: 'B' });

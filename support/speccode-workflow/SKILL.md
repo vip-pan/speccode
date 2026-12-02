@@ -10,22 +10,25 @@ description: 本仓库(speccode 插件)自身的开发工作流与发布纪律�
 
 ```
 /speccode:exploring(形态确认三岔:单普通需求 / 多个独立普通需求 / 大需求)
-→ /speccode:creating-worktree(普通需求唯一入口,<type>/<slug> 从 trunk 切出)
+→ /speccode:creating-feature(所有变更的入口:编号 feature worktree + 清单;单子变更沿用父标题,大需求预填多行)
+→ /speccode:creating-worktree(在 feature worktree 内切出 worktree/<编号>-<标题> 子变更分支)
 → /speccode:proposing(落四类文档,并定层 Tier 1/2/3 写入 proposal.md frontmatter)
 → [Tier 3:/speccode:brainstorming,硬门禁,结论回写 propose/]
 → [Tier 2/3:/speccode:writing-plans → /speccode:subagent-driven-development 或 /speccode:executing-plans 二选一
    | Tier 1:/speccode:applying 按 tasks.md 逐条实现]
 → (有落地文档:/speccode:syncing(delta 合并进 speccode/spec/)→ /speccode:archiving,顺序硬约束)
-→ /speccode:finishing-worktree(按 merge_target 路由:trunk 目标 → 单 PR 直通 trunk;集成分支目标 → 本地 squash 汇入)
+→ [/speccode:testing 可选:真实合并进一次性测试分支]
+→ /speccode:finishing-worktree(确认门禁 + 测试门禁 → 带 Speccode-Sub trailer 本地 squash 到 feature 分支,清单行翻 done)
+→ /speccode:finishing-feature(门禁 → 归档清单 → feature 分支单 PR 直通 trunk;每个 feature 都经过)
 ```
 
-- **大需求 opt-in**:两端加 `/speccode:creating-feature`(切集成分支 + 登记父实体 state)与 `/speccode:finishing-feature`(children 全 completed 门禁,集成分支 → trunk 终局单 PR);普通需求不经过这两个命令。
-- 「单 PR 直通 trunk」是 finishing-worktree 按 merge_target 路由的行为,不是 finishing-feature 的;finishing-feature 只服务大需求终局。
+- 所有需求同一形态:feature worktree 只放清单,子变更分支放实现;没有注册表,身份与进度从分支名、清单、`Speccode-Sub` trailer 与 `git worktree list` 推导。
+- 「单 PR 直通 trunk」是 finishing-feature 的行为(所有 feature);finishing-worktree 只做本地 squash,不发 PR。
 - 规格主档在 `speccode/spec/`,归档在 `speccode/archive/`。
 - 脑暴文档由 brainstorming 原生落到 `speccode/changes/<slug>/brainstorm/`,落盘即提交。
 
 ## 发布纪律
 
-bump `.claude-plugin/plugin.json` `version` 的提交**必须同步更新** `CHANGELOG.md` 对应版本小节(见 `speccode/spec/plugin-packaging/spec.md`「版本发布纪律」);发版打 `v<version>` tag 并建 GitHub Release(notes 摘自 CHANGELOG);syncing 顺序 = 先 bump+CHANGELOG 再 sync,使「version 与 CHANGELOG 最新小节一致」合并后立即为真。
+bump 版本(`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json` 三处同步)的提交**必须同步更新** `CHANGELOG.md` 对应版本小节(见 `speccode/spec/plugin-packaging/spec.md`「版本发布纪律」);发版打 `v<version>` tag 并建 GitHub Release(notes 摘自 CHANGELOG);syncing 顺序 = 先 bump+CHANGELOG 再 sync,使「version 与 CHANGELOG 最新小节一致」合并后立即为真。
 
-release bump 类 chore 走 proposing 轻档(空 delta,design.md/specs/ 可省;空 delta 轻档专属 Tier 1)→ `/speccode:applying` → syncing → archiving 链路,不再零文档直提。
+release bump 类 chore 与其它变更走同一链路(creating-feature → creating-worktree 入口,finishing-worktree → finishing-feature 收尾),其中文档侧走 proposing 轻档(空 delta,design.md/specs/ 可省;空 delta 轻档专属 Tier 1)→ `/speccode:applying` → syncing → archiving,不再零文档直提。

@@ -8,14 +8,14 @@
 
 speccode is a workflow orchestration plugin for coding-agent CLIs — Claude Code as the primary, dogfooded host, with adapters for Codex, Kimi Code, ZCode, OpenCode, and Pi (per-host install status in Section 11's multi-host table) — that turns the practices previously held together by manual convention — parallel development of multiple requirements, spec document hosting, and a standardized PR/MR flow — into executable primitives exposed as `/speccode:*` slash commands.
 
-**Who it's for**: small teams or solo developers running **multiple requirements in parallel inside the same repo** — when you need to run several requirements at once, split a large requirement into multiple child branches for parallel work, and don't want to keep second-guessing "where do the docs go", "which branch do I branch from", "who opens the PR" — speccode offers an end-to-end default path.
+**Who it's for**: small teams or solo developers running **multiple requirements in parallel inside the same repo** — when you need to run several requirements at once, split a large requirement into sub-changes that land as one release, and don't want to keep second-guessing "where do the docs go", "which branch do I branch from", "who opens the PR" — speccode offers an end-to-end default path.
 
-**Since 0.2**, speccode ships with the complete SDD methodology (explore → document → plan → subagent execution → review → finish) plus hooks / memory capabilities; the branch topology is **two-layered** — normal requirements go straight from trunk to a `<type>/<slug>` development branch (git worktree, one step), while large requirements opt in to an integration branch + parent entity (see Section 3). The methodology is ported from superpowers (v6.2.0) and self-contained inside the plugin, so target projects have **zero external dependencies**.
+speccode ships the complete SDD methodology (explore → document → plan → subagent execution → review → finish) plus lifecycle hooks. The branch topology is **two-layered** and the same for every requirement: a feature branch in its own worktree holding only a tracked checklist, and sub-change branches cut from it for the implementation (Section 3). There is **no side-car state, and session memory is retired**: a requirement's identity, landing target and progress are derived read-only from branch names, the checklists, `Speccode-Sub` commit trailers, and `git worktree list` (Section 8). The engine is deliberately small — PR tooling, hooks, atomic config writes and the MCP front end; everything else is plain git plus documents. The methodology is ported from superpowers (v6.2.0) and self-contained inside the plugin, so target projects have **zero external dependencies**.
 
 ## Dependencies & Prerequisites (applies to the whole document)
 
 - `git` (the core: worktree / merge / rebase and every other operation is built on git)
-- `gh` CLI (GitHub remote) or `glab` CLI (GitLab remote) — used to create/query PRs/MRs; when not installed, `pr_tool` automatically degrades to `none`, and commands print the equivalent command for you to run manually instead of failing
+- `gh` CLI (GitHub remote) or `glab` CLI (GitLab remote) — optional; used to create/query PRs/MRs; when not installed, `pr_tool` degrades to `none` (init tells you so), and commands print the equivalent command for you to run manually instead of failing
 - Node.js **≥ 24** (the engine runs on Node; pure ESM, zero third-party dependencies)
 
 ## Table of Contents
@@ -27,13 +27,13 @@ speccode is a workflow orchestration plugin for coding-agent CLIs — Claude Cod
 5. [Documentation Layout](#5-documentation-layout)
 6. [The `.speccode/` Directory Structure](#6-the-speccode-directory-structure)
 7. [Hooks](#7-hooks)
-8. [Memory](#8-memory)
+8. [Checklist as the Bookkeeping](#8-checklist-as-the-bookkeeping)
 9. [Code Intelligence Tools](#9-code-intelligence-tools)
-10. [Risks & Mitigations (R1–R13)](#10-risks--mitigations-r1r13)
+10. [Risks & Mitigations (R1–R15)](#10-risks--mitigations-r1r15)
 11. [Installation & Updates](#11-installation--updates)
 12. [Philosophy](#12-philosophy)
 13. [Open Issues](#13-open-issues)
-14. [⚠ Important Warning](#14-⚠-important-warning)
+14. [⚠ Important Warning](#14--important-warning)
 
 ## 2. Command Quick Reference
 
@@ -41,105 +41,91 @@ Lifecycle:
 
 | Command | Purpose | Prerequisite (branch to run on) |
 |---|---|---|
-| `/speccode:init` | Initialize/update: probe and confirm the PR tool from the remote URL; ask for the worktree directory, optional working language, and hooks; write the minimal `.speccode/config.json` marker (config v3) | Any branch (first run usually on trunk) |
-| `/speccode:exploring` | Explore a requirement (produces no documents; conclusions live in the session context; code intelligence tools preferred; ends with the three-way requirement-shape confirmation) | trunk |
-| `/speccode:creating-feature` | **Opt-in (large requirement)**: cut an integration branch from trunk and push it; register the parent-entity state; create the memory skeleton | trunk |
-| `/speccode:creating-worktree` | Cut a development branch from trunk or from an integration branch (the only entry for normal requirements; worktree_dir configurable, check-ignore validation, project setup, baseline tests) | trunk (normal) or integration branch (parent scenario); HEAD unconstrained |
-| `/speccode:finishing-worktree` | Finish a development branch and route the merge by `merge_target`: local squash + retest into the integration branch / PR to trunk (test gate; discarding requires the literal word `discard`) | a `<type>/<slug>` development branch |
-| `/speccode:finishing-feature` | **Opt-in (large requirement)** finale: all children completed gate → integration branch → trunk single PR (blocks until merged) → delete the parent-entity state → switch back to trunk | integration branch |
-| `/speccode:status` | Read-only overview: progress of every active branch, pending_operation, config summary (parent entities render child statuses derived in real time) | Any branch |
-| `/speccode:reset` | Reset the environment: clear state and worktrees, ask field-by-field whether to clear config, ask whether to clear memory//sdd//brainstorm/ (refuses to run when any active branch exists) | Any branch, and must have no active branches |
+| `/speccode:init` | Initialize/update: detect the PR tool from the remote URL and confirm it with the user; ask for the worktree directory and optional hooks; write the minimal `.speccode/config.json` (config v3); back up an existing config first; probe the repository's squash-merge setting | Any branch (first run usually on trunk) |
+| `/speccode:exploring` | Explore a requirement (produces no documents; conclusions live in the session context and become checklist material; code intelligence tools preferred; ends with the three-way requirement-shape confirmation, all of which lead to creating-feature) | trunk (warning only elsewhere) |
+| `/speccode:creating-feature` | The entry for every change: a numbered feature branch (`feature|bugfix|refactor|chore/<8-hex id>-<title>`) in its own worktree, holding the tracked checklist with prefilled `planned` sub-change rows; never pushes | Any checkout (changes no existing HEAD) |
+| `/speccode:creating-worktree` | Add a sub-change: cut `worktree/<id>-<title>` from the feature branch, flip the checklist row to `in_progress`, project setup and baseline tests | Inside the feature worktree |
+| `/speccode:testing` | Optional: real-merge (never squash) the feature branch and the chosen in-flight sub-changes into the disposable `test/<default-branch>` checked out at `<worktree_dir>/test/`, run the recorded test sources; `--ask`, `--clean` | A sub-change worktree, the feature worktree, or pick a feature |
+| `/speccode:finishing-worktree` | Confirmation gate and test gate, then a local squash onto the feature branch with a `Speccode-Sub` trailer, retest, checklist row → `done`, clean up; stateless `--resume`; discarding requires the literal word `discard` | Inside the sub-change worktree |
+| `/speccode:finishing-feature` | The finale for every feature: gate (every row `done`/`cancelled`, each `done` row with its trailer; no pending change record) → archive the checklist → single PR to trunk (blocks until merged) → clean up; stateless `--resume` | Inside the feature worktree |
+| `/speccode:status` | Read-only, location-aware report (inside a sub-change / inside a feature / trunk overview) derived from git and the checklists, with a config summary line; identical with or without the engine | Anywhere |
+| `/speccode:reset` | Reset the environment: refuse while worktrees under `worktree_dir` exist (the test worktree excepted); ask field by field whether to clear config; back up; remove those worktrees; ask whether to wipe leftover and artifact directories | No in-flight worktrees |
 
 Documentation flow (every step commits on save):
 
 | Command | Purpose | Prerequisite (branch to run on) |
 |---|---|---|
-| `/speccode:proposing` | Land the four document types (proposal/design/specs/tasks) into `speccode/changes/<slug>/propose/`; the exit assigns a tier (Tier 1/2/3) into the proposal.md frontmatter `tier:` field; light mode (empty specs delta) may omit design.md/specs/ | a `<type>/<slug>` development branch |
-| `/speccode:brainstorming` | Socratic design refinement; designs land in `brainstorm/` and are written back into propose/ to keep them consistent | a `<type>/<slug>` development branch |
-| `/speccode:writing-plans` | Detailed implementation plan (brainstorm/ first, propose/ as fallback), lands in `plan/` | a `<type>/<slug>` development branch |
-| `/speccode:applying` | Manual executor for Tier-1 changes: implement tasks.md item-by-item (no plan), tick + bookkeeping commit, mandatory code review | a `<type>/<slug>` development branch |
-| `/speccode:syncing` | Merge incremental changes into the `speccode/spec/` main spec (absorbs leftover brainstorm material; idempotent) | a `<type>/<slug>` development branch |
-| `/speccode:archiving` | Archive: move changes/<slug>/ into `speccode/archive/<YYYY-MM-DD>-<slug>/` | a `<type>/<slug>` development branch |
-
-Knowledge:
-
-| Command | Purpose | Prerequisite (branch to run on) |
-|---|---|---|
-| `/speccode:distilling-knowledge` | Distill the `speccode/knowledge/` topic files from `spec/` (full read — the freshness anchor) + `archive/` (**incremental**, tracked via `knowledge/_distilled.meta.json`); distilled blocks are keyed by capability and upserted each run, every block freshness-audited against the current specs; human gate before write; commits on save | chore/knowledge-* worktree branch (unified creating-worktree entry, finishing-worktree finish) |
-| `/speccode:recording-knowledge` | Record knowledge directly into hand-written sections (fit check: process knowledge stays, business knowledge is pointed to external RAG; draft → human gate → atomic `replace-hand` write, distilled blocks preserved byte-for-byte); also tidies the topic's existing hand-written section each run; commits on save | chore/knowledge-* worktree branch (unified entry/finish) |
+| `/speccode:proposing` | Land the four document types (proposal/design/specs/tasks) into `speccode/changes/<slug>/propose/`; the exit assigns a tier (Tier 1/2/3) into the proposal.md frontmatter `tier:` field; light mode (empty specs delta) may omit design.md/specs/ | a sub-change branch |
+| `/speccode:brainstorming` | Socratic design refinement; designs land in `brainstorm/` and are written back into propose/ to keep them consistent | a sub-change branch |
+| `/speccode:writing-plans` | Detailed implementation plan (brainstorm/ first, propose/ as fallback), lands in `plan/` | a sub-change branch |
+| `/speccode:applying` | Manual executor for Tier-1 changes: implement tasks.md item-by-item (no plan), tick + bookkeeping commit, mandatory code review | a sub-change branch |
+| `/speccode:syncing` | Merge the spec deltas into the `speccode/spec/` main spec (absorbs leftover brainstorm material; idempotent) | a sub-change branch |
+| `/speccode:archiving` | Archive: move changes/<slug>/ into `speccode/archive/<YYYY-MM-DD>-<slug>/` | a sub-change branch |
 
 Methodology:
 
 | Command | Purpose | Prerequisite (branch to run on) |
 |---|---|---|
-| `/speccode:subagent-driven-development` | Dispatch a fresh subagent per task + double review + final review of the whole team; ledger recovery | a `<type>/<slug>` development branch |
-| `/speccode:executing-plans` | Execute the plan in batches within this session, with human checkpoints | a `<type>/<slug>` development branch |
-| `/speccode:dispatching-parallel-agents` | Concurrent subagent workflow (independent failure domains) | a `<type>/<slug>` development branch |
-| `/speccode:test-driven-development` | RED-GREEN-REFACTOR loop (with iron rules and an anti-pattern table) | a `<type>/<slug>` development branch |
-| `/speccode:systematic-debugging` | 4-stage root-cause process + defense in depth + conditional-wait techniques | a `<type>/<slug>` development branch |
-| `/speccode:requesting-code-review` | Dispatch a review subagent (spec compliance + code quality) | a `<type>/<slug>` development branch |
-| `/speccode:receiving-code-review` | Handle review feedback technically (no performative agreement) | a `<type>/<slug>` development branch |
-| `/speccode:verification-before-completion` | Evidence before assertion: verification must run before declaring anything done | a `<type>/<slug>` development branch |
+| `/speccode:subagent-driven-development` | Dispatch a fresh subagent per task + double review + final review of the whole team; ledger recovery | a sub-change branch (uses the plan) |
+| `/speccode:executing-plans` | Execute the plan in batches within this session, with human checkpoints | a sub-change branch (uses the plan) |
+| `/speccode:dispatching-parallel-agents` | Concurrent subagent workflow (independent failure domains) | — |
+| `/speccode:test-driven-development` | RED-GREEN-REFACTOR loop (with iron rules and an anti-pattern table) | — |
+| `/speccode:systematic-debugging` | 4-stage root-cause process + defense in depth + conditional-wait techniques | — |
+| `/speccode:requesting-code-review` | Dispatch a review subagent (spec compliance + code quality) | — |
+| `/speccode:receiving-code-review` | Handle review feedback technically (no performative agreement) | — |
+| `/speccode:verification-before-completion` | Evidence before assertion: verification must run before declaring anything done | — |
 
 ## 3. Two-Layer Branch Topology
 
 ```
-origin/<trunk> (trunk; spec documents tracked)
+origin/<trunk> (trunk; spec documents and archive tracked; name resolved at runtime, never stored)
    │
-   │  /speccode:creating-worktree (normal requirement, one step; base = trunk, several can run in parallel)
-   ├──────────────┬──────────────┐
-   ▼              ▼              ▼
-feature/a       feature/b      feature/c   ← development branches <type>/<slug> (no worktree- prefix)
-   │  The documentation flow (proposing→brainstorming→writing-plans→applying→…→syncing→archiving) happens on this layer
-   └── /speccode:finishing-worktree (merge_target=trunk: test gate + PR) merges back into trunk ──┘
-   │
+   │  /speccode:creating-feature (every requirement; one feature worktree each, several can run in parallel)
    ▼
-origin/<trunk>  (normal requirement lands; the development branch stays as history)
-
-- - - - - Large-requirement opt-in path (only when exploring's exit shape confirmation says "large") - - - - -
+feature/<id>-checkout        ← feature branch in its own worktree (<worktree_dir>/feature/<id>-checkout); holds ONLY the checklist
+   │                           speccode/features/<id>-checkout/feature.md (summary · conventions · sub-change table · change records)
    │
-   │  /speccode:creating-feature (cut an integration branch from trunk, register the parent-entity state)
+   │  /speccode:creating-worktree (cut from the feature branch; parallel or serial sub-changes)
+   ├──────────────────────────────┬──────────────────────────────┐
+   ▼                              ▼                              ▼
+worktree/<id>-cart          worktree/<id>-payment          worktree/<id>-search    ← sub-change branches, each in its own worktree
+   │  The documentation flow (proposing → brainstorming → writing-plans → applying → … → syncing → archiving)
+   │  and the implementation happen on this layer
+   └── /speccode:finishing-worktree: confirmation gate + test gate → local squash + Speccode-Sub trailer → checklist row done
+   │       (optional before it: /speccode:testing real-merges sub-changes into the disposable test/<default-branch>)
    ▼
-feature/big-rework  (integration branch; parent entity kind:integration, children register slugs only)
+feature/<id>-checkout        (the feature head advances; a row counts as landed only when its Speccode-Sub trailer is on this branch)
    │
-   │  /speccode:creating-worktree (base = integration head; parallel or serial child branches)
-   ├──────────────┬──────────────┐
-   ▼              ▼              ▼
-feature/s1      feature/s2     feature/s3   (child branches; merge_target = the integration branch)
-   │  The documentation flow as above, on each child branch
-   └── /speccode:finishing-worktree (merge_target=integration: local squash + retest)──────────┘
-   │
+   │  /speccode:finishing-feature (gate → archive the checklist → single PR → trunk)
    ▼
-feature/big-rework  (integration head advances; children statuses are derived from the child-branch states)
-   │
-   │  /speccode:finishing-feature (all-children-completed gate; single PR → trunk)
-   ▼
-origin/<trunk>  (the large requirement lands in one shot)
+origin/<trunk>               (the whole requirement lands in one PR; the feature branch stays as history)
 ```
 
 Key points:
 
-- **trunk**: the trunk branch (name resolved at runtime via the `default-branch` verb, never stored in config), spec documents tracked.
-- **`<type>/<slug>` development branches**: cut from trunk for normal requirements (via `git worktree add`; several can run in parallel), with no `worktree-` prefix; in the large-requirement scenario they are cut from the integration branch with `merge_target` pointing at it.
-- **Integration branch (opt-in large requirement)**: created from trunk by `/speccode:creating-feature`, registered as a parent-entity state (`kind:"integration"`); `children` registers child slugs only (identity only), with statuses derived in real time from the child-branch states; the finale is a single PR to trunk via `/speccode:finishing-feature`.
-- **The topology has only two layers**: normal requirements go trunk ↔ development branch directly; the integration branch is the opt-in aggregation layer for large requirements, never a mandatory default layer. `speccode/` documents are tracked on every branch and ride the PR chain up to trunk.
+- **trunk**: the trunk branch (name resolved at runtime via the `default-branch` verb: `origin/HEAD` → local `main` → local `master` → `"main"`), spec documents tracked.
+- **Feature branches** `<type>/<8-hex id>-<title>` (`type` ∈ `feature`, `bugfix`, `refactor`, `chore`): created by `/speccode:creating-feature` as a worktree under `worktree_dir`, holding only the checklist document. A feature never holds implementation; the main checkout's HEAD is never taken over, which is what lets several requirements run in parallel.
+- **Sub-change branches** `worktree/<id>-<title>`: cut from the feature branch by `/speccode:creating-worktree`; the parent is expressed by the id in the name. A single sub-change carries the feature's title.
+- **No registry**: a feature's identity is the branch that carries the checklist; a sub-change's identity is its row in the checklist's sub-change table; "landed" means a `Speccode-Sub: <branch>` trailer on the feature branch. Worktree ownership is decided by path (under `worktree_dir`), never by branch-name prefixes. Unnumbered `<type>/<slug>` branches from before this design are still accepted as legacy integration branches until the in-flight ones finish.
+- **`speccode/` documents are tracked on every branch** and ride the PR chain up to trunk.
 
 ## 4. Development Workflow
 
-The default path from requirement to delivery (normal requirements go directly; large requirements opt in to the integration branch):
+The default path from requirement to delivery — the same for every feature:
 
-1. `/speccode:exploring` — explore the requirement on trunk; conclusions stay in the session context (writes per-topic `_exploring/<topic>` memories); the exit runs the **requirement-shape confirmation** with three outcomes: a single normal requirement / several independent normal requirements / a large requirement (integration).
-2. (Large-requirement opt-in only) `/speccode:creating-feature` — cut the integration branch from trunk and register the parent-entity state; normal requirements skip this step.
-3. `/speccode:creating-worktree` — cut a development branch from trunk (normal) or from the integration branch (large requirement); run baseline tests.
+1. `/speccode:exploring` — explore the requirement on trunk; conclusions stay in the session context and are handed over as checklist material; the exit runs the **requirement-shape confirmation** with three outcomes: a single normal requirement / several independent normal requirements / a large requirement (one feature, several sub-changes). All three lead to the next step.
+2. `/speccode:creating-feature` — create the feature worktree and its checklist (prefilled `planned` rows for the sub-changes).
+3. `/speccode:creating-worktree` — inside the feature worktree, cut a sub-change branch; run baseline tests.
 4. `/speccode:proposing` — land the four document types: proposal/design/specs/tasks; the exit assigns the change a tier (Tier 1 tiny / Tier 2 small-to-medium / Tier 3 complex, written to the proposal.md frontmatter `tier:` field) that routes the follow-up chain; light mode (empty specs delta) may omit design.md/specs/.
 5. (Tier 3) `/speccode:brainstorming` — refine the design and write it back into propose/.
 6. (Tier 2/3) `/speccode:writing-plans` — produce the detailed implementation plan.
 7. `/speccode:applying` (Tier 1: implement tasks.md item-by-item by hand) or `/speccode:subagent-driven-development` / `/speccode:executing-plans` — execute (methodology commands such as `/speccode:dispatching-parallel-agents`, `/speccode:systematic-debugging`, `/speccode:verification-before-completion`, `/speccode:test-driven-development` are invoked as needed along the way).
 8. `/speccode:requesting-code-review` — dispatch a review subagent; process feedback with `/speccode:receiving-code-review`.
-9. `/speccode:syncing` — merge the delta into the main spec.
+9. `/speccode:syncing` — merge the deltas into the main spec.
 10. `/speccode:archiving` — archive changes/<slug>/.
-11. `/speccode:finishing-worktree` — route by `merge_target`: normal requirements open a PR → trunk; large-requirement child branches local-squash into the integration branch.
-12. (Large-requirement opt-in only) `/speccode:finishing-feature` — once all children are completed, a single PR from the integration branch → trunk (blocks until merged), delete the parent-entity state, switch back to trunk; normal requirements have no such step.
+11. (Optional) `/speccode:testing` — real-merge the feature branch and the chosen in-flight sub-changes into the disposable test branch and run the recorded test sources there.
+12. `/speccode:finishing-worktree` — confirmation gate (no pending change record tagged for this sub-change), test gate, local squash onto the feature branch with the `Speccode-Sub` trailer, retest, checklist row → `done`, clean up the sub-change worktree.
+13. `/speccode:finishing-feature` — once every row is `done` or `cancelled` (each `done` row with its trailer) and no change record is pending: archive the checklist to `speccode/archive/<date>-<slug>-feature/`, open the single PR from the feature branch → trunk (blocks until merged), clean up the feature worktree. The main checkout stays on trunk throughout.
 
 ## 5. Documentation Layout
 
@@ -147,23 +133,21 @@ speccode's spec documents live in the repo's `speccode/` directory, **tracked on
 
 ```
 speccode/
+├── features/<slug>/feature.md   # feature checklists (created by creating-feature; archived by finishing-feature)
 ├── changes/<slug>/          # in-progress requirement documents
 │   ├── propose/             # proposal.md / design.md / specs/ / tasks.md (produced by proposing; in light mode design.md/specs/ may be omitted)
 │   ├── brainstorm/          # design refinement documents (produced by brainstorming)
 │   └── plan/                # implementation plan (produced by writing-plans)
 ├── spec/<capability>/       # main spec (where syncing merges deltas)
-├── archive/<YYYY-MM-DD>-<slug>/   # archive (archiving moves the whole directory, never deletes)
-└── knowledge/               # curated knowledge set (produced by distilling-knowledge / recording-knowledge)
-    ├── _index.md            # retrieval index: topic title + file + one-line summary, regenerated on demand
-    ├── _distilled.meta.json # distill-consumption sidecar: consumed archive bundles (incremental read tracking)
-    └── development/         # architecture.md / standards.md / environment.md / integrations.md / pitfalls.md / security.md
+└── archive/<YYYY-MM-DD>-<slug>/   # archive (archiving moves the whole directory, never deletes)
 ```
 
 Conventions:
 
-- **Commit on save**: proposing / brainstorming / writing-plans / applying (per-item bookkeeping commits) / syncing / archiving / distilling-knowledge / recording-knowledge each commit immediately after producing their documents, so document history and code history stay on the same branch, moving together.
+- **Commit on save**: proposing / brainstorming / writing-plans / applying (per-item bookkeeping commits) / syncing / archiving each commit immediately after producing their documents, so document history and code history stay on the same branch, moving together.
 - **Multi-round rebuilds of the same feature don't collide**: once changes/<slug>/ is archived the directory is freed, and the same slug can start a new round via proposing again; when rebuilding without archiving first, proposing asks "continue / archive first / cancel".
-- **Knowledge set: a current-state snapshot, keyed by capability**: each topic file under `knowledge/` mixes two kinds of content. `distilling-knowledge` distills `spec/` (full read — the freshness anchor) and `archive/` (**incrementally**, tracked in `knowledge/_distilled.meta.json` purely as read-cost control) into **distilled blocks** wrapped in `<!-- distilled-from: cap/<slug> --> ... <!-- /distilled -->` markers: the key is a capability slug, unique per file, upserted on every run — later knowledge overrides earlier, retired knowledge is deleted through the gate with a reason (no tombstones; history lives in `archive/` and the CHANGELOG), and every existing block is freshness-audited against the current specs on each run. `recording-knowledge` writes and tidies the free-form **hand-written** prose outside those markers (replace-hand mode: the whole hand region is rebuilt on each write while distilled blocks survive byte-for-byte; tidy actions — merge/delete — carry reasons and answer to the present user, not to the specs). Both writes emit the canonical layout: hand-written first, distilled blocks after. The set curates SDD process knowledge only (`development/*`; pitfalls also covers recurring review findings and team review consensus). Business knowledge is left to external RAG systems: `recording-knowledge` runs a fit check before writing (a recommendation, not a hard block), and `distilling-knowledge` sunsets distilled blocks of out-of-scope topics through the same human gate while preserving hand-written content byte-for-byte. Legacy `promoted-from`-era markers are not parsed as block boundaries — their bytes are ordinary hand-written text, kept verbatim and surfaced for manual cleanup through the distill gate.
+- **The checklist is the bookkeeping** (Section 8): sub-change rows, change records and confirmation gates are edited only on the feature branch, with path-limited commits.
+- **Project knowledge is not stored by speccode**: the former in-repo knowledge set was retired; keep process knowledge in your instruction files (AGENTS.md / CLAUDE.md) or an external memory component. Business knowledge belongs to external RAG systems.
 
 > Plugin-side helper resources: `references/` contains visual-companion (the visual companion for brainstorming, see `references/visual-companion.md`), review prompts, and debugging methodology; all tracked with the plugin source.
 
@@ -171,30 +155,46 @@ Conventions:
 
 ```
 .speccode/
-├── config.json                          # the config marker (config v3), written wholesale by init / reset; creating-worktree can write back worktree_dir
-├── config.json.bak.<timestamp>          # explicit backup before init-idempotent / reset flows rewrite config (backup-config verb)
-├── state/branches/<type>__<slug>.json   # dynamic state, isolated per branch
-├── memory/                              # memory home: reserved trunk-level keys (_exploring__<topic>.md / _knowledge.md) + worktree-less branches; a registered branch's memory lives in <worktree>/.speccode/memory/ (self-ignored via .gitignore)
-└── sdd/                                 # SDD execution artifacts: task briefs / review packages / ledger (self-ignored via .gitignore)
+├── config.json                          # the config (config v3), written by init / reset through the write-config verb
+├── config.json.bak.<timestamp>          # explicit backup made before init / reset rewrite the config (backup-config verb; newest 5 kept)
+├── sdd/                                 # SDD execution artifacts: task briefs / review packages / ledger (self-ignored via .gitignore)
+└── brainstorm/                          # visual-companion artifacts for brainstorming
 ```
 
-- **`config.json`**: the global static config — **config v3 is a marker, not an environment registry**: required fields are `version` (=3) and `initialized_at`; `init` additionally writes `pr_tool` (probed from the remote URL, confirmed with the user) and `worktree_dir` (default `.speccode/worktrees`); `hooks` and `language` exist only when the user configures them. `trunk` / `remote` / the code-intel tool registry are **retired** (historical deleted) fields: a leftover key from an older config generation is a plain unknown key — tolerated on read, never consumed — and vanishes the next time init rewrites the config wholesale. The trunk name is resolved at runtime via the `default-branch` verb (`origin/HEAD` → local `main` → local `master` → `"main"` as the last resort), never stored in config. Wholesale writes happen only in `/speccode:init` (fresh or idempotent) and `/speccode:reset`; additionally, `/speccode:creating-worktree` asks for a directory when config lacks `worktree_dir`, then writes the field back into config via `write-config` (read current config → add field → write back wholesale). **Backups are not an automatic behavior of `write-config`**: `config.json.bak.<timestamp>` is produced by the init-idempotent flow and the reset flow explicitly calling `backup-config` before rewriting; creating-worktree's single-field write-back creates no backup. Backups rotate: each new backup keeps only the newest 5 `config.json.bak.*` siblings (`BACKUP_KEEP` constant; prefix-scoped, nothing else is ever touched).
-- **`state/branches/`**: one file per active branch (`<type>__<slug>.json`, double underscore separating type and slug), recording that branch's status (`pending | in_progress | pr_open | completed`) and any suspended `pending_operation` (for `--resume`); parent entities (`kind:"integration"`) additionally hold the children list (child slugs only, identity only) — child-branch statuses are derived in real time and never stored on the parent. Branches each write their own files in parallel, no locks needed.
-- **`memory/`**: session memory (see Section 8) — the main-repo home holds the reserved trunk-level keys and branches without a worktree, while a registered branch's memory lives inside its own worktree; each home self-ignores via the plugin's `.gitignore` (content `*`), invisible to `git status` and spared by `git clean -fd`.
+- **`config.json`**: the global static config — **config v3 is a marker, not an environment registry**: required fields are `version` (=3) and `initialized_at`; `init` additionally writes `pr_tool` (detected from the remote URL, confirmed with the user) and `worktree_dir` (default `.speccode/worktrees`, relative to the repository root); `hooks` exists only when the user configures it. `trunk` / `remote` / the code-intel tool registry / `language` are **retired** (historical deleted) fields: a leftover key from an older config generation is a plain unknown key — tolerated on read, never consumed — and vanishes the next time init rewrites the config wholesale. The trunk name is resolved at runtime via the `default-branch` verb, never stored in config. Commands read `worktree_dir` straight from the config and apply the same default with or without the engine; a relative `worktree_dir` is resolved against the repository root, which is why every command anchors paths with `git -C <main repo root>`.
 - **`sdd/`**: SDD execution artifacts, belonging to the **current worktree root** (not the main repo root), cleaned up together with `git worktree remove`; self-ignored as well.
-- Every write to `config.json` and `state/branches/*.json` uses the atomic "write a temp file + rename over" strategy to avoid half-written states when a process is interrupted; memory text writes use the same strategy.
+- **`brainstorm/`**: visual-companion artifacts; wiped by `reset` on request.
+- **Legacy `state/` and `memory/`** directories from before the state-less design are read by nothing; `reset` offers to remove them.
+- Every engine write to `config.json` uses the atomic "write a temp file + rename over" strategy to avoid half-written states when a process is interrupted. **Backups are not an automatic behavior of `write-config`**: `config.json.bak.<timestamp>` is produced by the init and reset flows explicitly calling `backup-config` before rewriting; backups rotate — each new backup keeps only the newest 5 `config.json.bak.*` siblings (prefix-scoped, nothing else is ever touched). Wholesale rewrites of the config happen only in `init` (fresh or idempotent) and `reset`; without the engine, the commands make the same backup with `cp` and write or edit the config by hand (the one exception to the atomic rule, see §11).
 
 ## 7. Hooks
 
 The config's `hooks` field maps fixed lifecycle events to shell commands, triggered by commands via the `run-hook` verb at the corresponding node.
 
-**14 fixed events** (closed enumeration; unknown event names are rejected):
+**16 fixed events** (closed enumeration; an unknown event name is not run — it returns `ok: true` with a `warning`):
 
-`onExplored` / `onFeatureCreated` / `onWorktreeCreated` / `onProposed` / `onBrainstormed` / `onPlanned` / `onTaskCompleted` / `onCodeReviewRequested` / `onCodeReviewCompleted` / `onWorktreeFinished` / `onFeatureFinished` / `onPrOpened` / `onSynced` / `onArchived`
+| Event | Triggered by |
+|---|---|
+| `onExplored` | exploring |
+| `onFeatureCreated` | creating-feature |
+| `onWorktreeCreated` | creating-worktree |
+| `onProposed` | proposing |
+| `onBrainstormed` | brainstorming |
+| `onPlanned` | writing-plans |
+| `onTaskCompleted` | applying (per tasks.md item), subagent-driven-development / executing-plans (per task) |
+| `onCodeReviewRequested` | requesting-code-review |
+| `onCodeReviewCompleted` | receiving-code-review |
+| `onTestMerged` | testing (after the real merges) |
+| `onTested` | testing (per test-source result) |
+| `onWorktreeFinished` | finishing-worktree |
+| `onPrOpened` | finishing-feature |
+| `onFeatureFinished` | finishing-feature |
+| `onSynced` | syncing |
+| `onArchived` | archiving |
 
-**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` when available.
+**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result` when available (`pr_number` only with PRs — finishing-feature).
 
-**Failure semantics: warn-only**. Each hook has a 30-second timeout; whether the hook is missing, times out, exits non-zero, or throws, `run-hook` always exits 0, with the error folded into the `hook` field of the returned JSON — **a hook can never interrupt the main command**.
+**Failure semantics: warn-only**. Each hook has a 30-second timeout; whether the hook is missing, times out, exits non-zero, or throws, `run-hook` always exits 0, with the error folded into the `hook` field of the returned JSON — **a hook can never interrupt the main command**. Without the engine, hooks are skipped silently.
 
 **Usage example** (IM notification stub):
 
@@ -213,36 +213,39 @@ dialog renders — some model backends inject CRs into `tool_use` arguments, gar
 question text. Sanitization logic lives in `lib/sanitize.mjs` (pure function, unit-tested);
 the hook shell is fail-open: any error passes the original input through untouched.
 
-## 8. Memory
+## 8. Checklist as the Bookkeeping
 
-speccode maintains one cross-session memory per feature: `.speccode/memory/<type>__<slug>.md`, branch-keyed, with the home directory following the branch's worktree ownership.
+speccode keeps no state files; session memory is retired. Everything a command needs about a requirement's identity and progress is derived from git and from one tracked document per feature: the checklist `speccode/features/<slug>/feature.md`, created by `/speccode:creating-feature`, edited only on the feature branch (path-limited commits), archived by `/speccode:finishing-feature` to `speccode/archive/<date>-<slug>-feature/`.
 
-- **Worktree ownership, state-driven**: a registered branch's state carries its worktree, and the branch's memory lives inside it (`<worktree>/.speccode/memory/`). Reserved trunk-level keys — `_knowledge` (knowledge-command maintenance summaries) and the per-topic `_exploring/<topic>` files (one file per topic; phased requirements share a prefix like `<topic>-p1`) — plus any branch without a worktree have no worktree home and live in the **main repo root**'s `.speccode/memory/` (the same home as config/state; parent-entity memory included). Every home self-ignores via the plugin's own `.gitignore` (content `*`), never polluting `git status`.
-- **Memory dies with the worktree; final summaries bypass it**: `git worktree remove` takes the branch memory along; finishing-worktree purges it explicitly first (`purge-memory`, ahead of the remove — auditable and idempotent rather than a silent vanishing) and delivers the completion summary straight in the command's final report instead of writing it into the dying memory; only the "keep worktree" and "PR without waiting" paths leave the memory alive for a later `--resume`.
-- **Adoption is a create-then-move transaction**: exploring conclusions are born in the main repo's trunk-level home; creating-worktree (normal / child requirements) and creating-feature (the large requirement's parent topic) adopt a topic into the feature memory on a slug match via an atomic rename — one whole-file move that refuses to overwrite an existing target (never merges, never clobbers; a cross-device move degrades to atomic-write-then-unlink, so readers never see a half file). The knowledge commands run on `chore/knowledge-*` worktree branches via the standard creating-worktree entry and finishing-worktree finish; their maintenance summaries stay in the main repo's `memory/_knowledge.md`.
-- **Commands read on entry, write on exit**: SDD commands read this feature's memory at the start to restore context, and write conclusions / decisions / remaining tasks back on exit.
-- **Proactive writing during long sessions — three triggers**: ① a stage completes (e.g. propose lands, the plan passes review); ② context has grown significantly (more key decisions accumulating); ③ after a compact / session restore — hit any one of these and write memory proactively, rather than waiting for a command exit.
+- **Sections**: summary (goal, motivation, scope, out of scope — the exploring hand-over), conventions (repo-specific agreements such as the test sources and test command), the **sub-change table**, notes left for proposing, and the **change records**.
+- **Sub-change table**: one row per sub-change — title, branch, dependencies, status, note. Row states are `planned | in_progress | testing | done | cancelled`; `creating-worktree` flips a `planned` row to `in_progress` and fills in the branch name, `testing` flips it to `testing`, `finishing-worktree` flips it to `done` when the sub-change lands.
+- **Change records and confirmation gates**: a change record is a dated list entry; a parenthesised tag `(<sub-change>)` attributes it to a sub-change, no tag means feature-level. An unchecked `- [ ]` entry is a pending ruling — confirmed entries become `- [x]`, rejected ones become `- [x]` starting with「已驳回:」and stay. `finishing-worktree` refuses to land a sub-change that has a pending record tagged for it; `finishing-feature` refuses while any record is pending. Commands never edit the checklist's records on the user's behalf.
+- **Landing = a trailer**: `finishing-worktree` squashes the sub-change onto the feature branch with a commit trailer `Speccode-Sub: <sub-change branch>`; "landed" is detected only by that trailer (`git log --grep='^Speccode-Sub: <branch>$'`, anchored), never by ancestry (squash drops it). The checklist row is a derived view of it; a mismatch is reported, never auto-repaired.
+- **`status` derives everything read-only**: inside a sub-change it reports that sub-change's stage; inside a feature it reports row progress, checklist-vs-trailer consistency, pending records, the sub-change worktrees and the test branch; on trunk it lists the in-flight features (branches carrying a checklist whose name is not listed in any checklist's branch column — a single sub-change carries its feature's title and therefore a copy of the checklist) and flags worktrees under `worktree_dir` that belong to no feature.
+- **Stateless resume**: `finishing-worktree --resume` and `finishing-feature --resume` re-derive their progress from trailers, checklist rows and the PR state every run; no suspended-operation field exists.
 
 ## 9. Code Intelligence Tools
 
-Code intelligence tools (code-graph / index-style MCP servers and CLIs) remain the **preferred consult-first helpers** for `/speccode:exploring`, `/speccode:proposing`, and `/speccode:brainstorming` — but the plugin no longer manages them. The former init-time detection & registration flow — probing installed plugins, MCP configs, CLIs, and project directories, then registering the confirmed list into the config — was **retired in 2026-10** together with the config slimming. Consults are **session-visibility based**: commands use whatever code intelligence tools the current session actually exposes, and when a tool is missing or a call fails they fall back to plain code reading and never error out — code intelligence is an enhancement, not a dependency, and nothing about it is written to or read from the config.
+Code intelligence tools (code-graph / index-style MCP servers and CLIs) remain the **preferred consult-first helpers** for `/speccode:exploring`, `/speccode:proposing`, and `/speccode:brainstorming` — but the plugin does not manage them. The former init-time detection & registration flow — probing installed plugins, MCP configs, CLIs, and project directories, then registering the confirmed list into the config — was **retired in 2026-10** together with the config slimming. Consults are **session-visibility based**: commands use whatever code intelligence tools the current session actually exposes, and when a tool is missing or a call fails they fall back to plain code reading and never error out — code intelligence is an enhancement, not a dependency, and nothing about it is written to or read from the config.
 
-The surviving piece of the retired detection machinery is environment-neutral worktree placement: `lib/detect.mjs` still resolves the worktree directory (config `worktree_dir`, falling back to the default `.speccode/worktrees`) and runs the gitignore check that creating-worktree relies on — a three-branch verdict: a directory outside the repo is never git-tracked (`outside`, no git call at all); an inside directory is queried with `git check-ignore` (trailing slash, so directory semantics apply) and resolves to ignored or not-ignored.
+The retired detection machinery left nothing behind: the worktree directory is read straight from the config (`worktree_dir`, default `.speccode/worktrees`) by every command that needs it — the same rule with or without the engine — and `init` / `creating-feature` suggest adding it to `.gitignore` when it sits inside the repository and is not ignored.
 
-## 10. Risks & Mitigations (R1–R13)
+## 10. Risks & Mitigations (R1–R15)
 
-> The numbering follows the historical risk table: R1 / R7 / R10 were retired together with the v0.1 four-layer topology (milestone branch layer + temporary wrap-up branches), see [CHANGELOG.md](../CHANGELOG.md); the rest are kept and updated to the new command names.
+> The numbering follows the historical risk table: R1 / R7 / R10 were retired together with the v0.1 four-layer topology (milestone branch layer + temporary wrap-up branches), see [CHANGELOG.md](../CHANGELOG.md); R2 / R9 / R12 were retired together with the state files. Retired entries keep their number so cross-references stay stable; the rest are kept and updated to the current commands.
 
-- **R2 — ancestry checks can misjudge when cherry-picks cross features** → reconciliation uses **path identification** (inside worktree_dir + state registration) and performs no ancestry checks, so this misjudgment surface is gone.
+- **R2 — ancestry checks can misjudge when cherry-picks cross features** → *Retired with the state files.* Worktree ownership is **path identification** (under `worktree_dir`) and "landed" is a commit trailer; no ancestry checks are performed.
 - **R3 — during init's field-by-field idempotent flow, the user may accidentally change fields like `pr_tool`** → Mitigation: every changed field MUST show the `[old value] → [new value]` diff when confirming, and is only written after the user chooses "use the new value".
-- **R4 — `.speccode/` is not in `.gitignore`, so `git clean -fdx` can wipe the config** → Mitigation: explicitly warned about in the init prompt and in this README; no forced protection at the command level (consistent with the principle that "the plugin doesn't modify `.gitignore` or override the user's git mechanisms"). See Section 14's Important Warning.
-- **R5 — the blocking wait for a PR merge times out after 30 minutes by default, which may not be enough for long PR reviews** → Mitigation: the timeout is a soft limit; the suspended state goes into `pending_operation` and `--resume` lets you continue later, so the command never deadlocks permanently.
-- **R6 — the worktree directory is configurable, defaulting to `.speccode/worktrees`** → Mitigation: `.speccode/` is the untracked runtime-data domain, so git won't sweep it up as content to commit; init can override the default via the config `worktree_dir`, and `creating-worktree` runs a check-ignore validation before creating the directory.
+- **R4 — `.speccode/` is not in `.gitignore`, so `git clean -fdx` can wipe the config** → Mitigation: warned about in this document and the README; no forced protection at the command level (consistent with the principle that "the plugin doesn't modify `.gitignore` or override the user's git mechanisms"). What is lost is recoverable: the config by rerunning `init`; requirement progress never lived there (it is in tracked checklists and trailers). See Section 14's Important Warning.
+- **R5 — the blocking wait for a PR merge times out after 30 minutes by default, which may not be enough for long PR reviews** → Mitigation: the timeout is a soft limit; on timeout the command prints the PR link and `--resume` continues later (it looks the PR up by head branch), and no suspended-state field is written, so the command never deadlocks permanently.
+- **R6 — the worktree directory is configurable, defaulting to `.speccode/worktrees`** → Mitigation: a relative `worktree_dir` is resolved against the repository root by every command (`git -C <main repo root>` + absolute paths), and `.speccode/` is the untracked runtime-data domain; when the directory sits inside the repository and is not ignored, `init` and `creating-feature` suggest adding it to `.gitignore`.
 - **R8 — cross-platform (Windows / macOS / Linux) path and command differences** → Mitigation: the implementation targets macOS / Linux first, and Windows support is out of scope; command implementations rely as much as possible on the cross-platform behavior of `git` / `gh` / `glab` itself rather than doing platform checks at the shell layer.
-- **R9 — `pr_open` branches depend on reconciliation to advance** → Mitigation: `creating-worktree` / `finishing-worktree` / `finishing-feature` / `status` all run reconciliation on entry, so any one of them advances a merged `pr_open` branch to `completed`; if the user merges a PR and never runs another speccode command, the state won't update by itself — acceptable, since `status` is the explicit query entry point and can be triggered manually at any time.
-- **R11 — hooks execute via `sh -c` with the current user's full permissions** → Mitigation and threat model: ① failure semantics are warn-only (30s timeout, `run-hook` always exits 0), so a hook cannot break the main flow; ② `config.hooks` is safe because `.speccode/` is **untracked by convention** — a hook command can never enter someone else's repo via clone / PR / merge, and the only way to write config is the local user's own `init`; ③ hook payload values are structurally constrained by `slug.mjs` (type is a closed enum, slug matches `/^[a-z0-9-]+$/`), and path-like fields are generated by the engine, containing no arbitrary user input.
-- **R12 — concurrent memory writes are last-writer-wins** → a branch's memory lives inside its worktree, and two sessions working the same worktree can still "write on exit" at the same moment, the later write overwriting the earlier one. Mitigation: read before write (read-before-write: increment on top of the existing content rather than replacing the whole file); confirm with the user before large overwriting rewrites.
+- **R9 — `pr_open` branches depend on reconciliation to advance** → *Retired with the state files.* A merged PR is detected by `finishing-feature --resume` (PR state by head branch); nothing needs advancing.
+- **R11 — hooks execute via `sh -c` with the current user's full permissions** → Mitigation and threat model: ① failure semantics are warn-only (30s timeout, `run-hook` always exits 0), so a hook cannot break the main flow; ② `config.hooks` is safe because `.speccode/` is **untracked by convention** — a hook command can never enter someone else's repo via clone / PR / merge, and the only ways to write config are the local user's own `init` and `reset`; ③ hook payload values are structurally constrained by `slug.mjs` (type is a closed enum, the id is 8 lowercase hex characters, the title matches `[a-z0-9]+(-[a-z0-9]+)*`), and path-like fields are generated by the engine, containing no arbitrary user input.
+- **R12 — concurrent memory writes are last-writer-wins** → *Retired with the state files.* There is no session memory to write.
 - **R13 — trunk document churn** → spec documents are tracked on every branch, so multiple features landing in parallel keep changing `speccode/` on trunk and widen the merge-conflict surface. Mitigation: `syncing` only does **incremental, idempotent merges** (rerunning leaves no dirty changes); `archiving` **moves** whole directories rather than deleting, keeping review diffs clean and history traceable; documents ride the same PR as the code to trunk and are visible during review.
+- **R14 — a single sub-change carries its feature's title, so its branch holds a copy of the feature checklist at its own path** → Mitigation: every "is this a feature?" test consults the checklists' **branch column first** and the checklist path second (`status`, `testing`, `finishing-worktree`), and in-flight features exclude branches listed in any checklist's branch column. Known corner: a half-created single sub-change whose checklist row was never flipped shows up as a second in-flight feature until the row is added — recoverable, and inherent to deriving everything from checklists without parsing branch names.
+- **R15 — a sub-change worktree left behind after its feature's checklist was archived** (the branch still carries the old checklist copy) → it shows up in `status` as a feature instead of an unregistered worktree. Known corner, documented rather than patched: a namespace belt ("a `worktree/` name is always a sub-change") would contradict the rule that position is derived from checklists, not branch names.
 
 ## 11. Installation & Updates
 
@@ -273,12 +276,60 @@ Claude Code is the primary host; five more hosts install from this same reposito
 | OpenCode | `.opencode/INSTALL.md` | `references/host-mapping/opencode.md` | unverified |
 | Pi | `.pi/extensions/speccode.ts` | `references/host-mapping/pi.md` | unverified (extension API assumed) |
 
-**Engine mount channels** — on a non-Claude-Code host the engine reaches the skills through either of two channels (they can coexist):
+### Engine mount channels
+
+The engine reaches the skills through either of two channels (they can coexist):
 
 - **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — pending the first npm publish; until then, `bash scripts/install-shim.sh` from a checkout, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
 - **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp` — likewise available after the first publish; per-host registration samples live in `references/host-mapping/`.
 
-Publishing is tag-triggered CI (`v*` tags; needs the one-time repo secret `NPM_TOKEN`). And without the engine on either channel, the SDD document flow stays fully usable — every engine-calling skill carries a lite degrade table that substitutes plain file operations for engine verbs — while orchestration (state / reconciliation / PR) does need the engine: the affected commands abort with an install hint instead of degrading silently.
+Publishing is tag-triggered CI (`v*` tags; needs the one-time repo secret `NPM_TOKEN`).
+
+The engine is deliberately small — 11 verbs: PR tooling (`query-pr`, `repo-merge-config`), hooks (`run-hook`), atomic config writes (`read-config`, `write-config`, `backup-config`), the MCP front end's self-report (`contract-version`), branch naming (`new-branch-id`, `parse-branch`), the trunk name (`default-branch`), and `plugin-root` for locating bundled templates. Everything else — worktrees, the test branch, squash-landing, status, checklists — is plain git plus documents in the skills.
+
+### Full Engine vs. Lite Mode
+
+Every engine-calling command starts by probing `command -v speccode`. With the engine present, engine-calling skills call the verbs as written; without it (lite mode), the calls are replaced by a short degrade table that is byte-identical in every engine-calling skill:
+
+| Verb | Lite fallback |
+|---|---|
+| `read-config` | `cat` the main-repo `.speccode/config.json` (missing = not initialized) |
+| `write-config` | init and reset only: hand-write or hand-edit the config; no other write verb is available |
+| `plugin-root` | two levels above the skill directory the host reports |
+| `default-branch` | `git symbolic-ref --short refs/remotes/origin/HEAD`, then local `main`, then local `master`, else `main` |
+| `run-hook` | skipped silently (hooks are warn-only anyway) |
+| `backup-config` | `cp` the config to `config.json.bak.<timestamp>` (the engine's stamp format, newest 5 kept, skipped when there is no config) |
+| `query-pr`, `repo-merge-config`, `new-branch-id`, `parse-branch` | **orchestration unavailable** — commands that depend on them abort and point at the install route (init alone skips its squash probe and continues) |
+
+`worktree_dir` needs no row: commands read it straight from the config (default `.speccode/worktrees`) with or without the engine.
+
+Per command:
+
+| Command | Full engine | Lite (no engine) |
+|---|---|---|
+| `init` | writes config through the engine, backs up, probes the squash setting | runs: hand-written minimal config, `cp` backup, PR tool from `git remote get-url origin` + `command -v`; the squash probe is skipped |
+| `reset` | reads, backs up and rewrites config through the engine | runs: `cp` backup, config edited by hand |
+| `exploring` | fires the `onExplored` hook; resolves the trunk name | runs (hook skipped; trunk name per the anchor) |
+| `creating-feature`, `creating-worktree` | numbered names, branch parsing | **aborts** — needs `new-branch-id` / `parse-branch` |
+| `proposing`, `brainstorming`, `writing-plans`, `applying`, `executing-plans`, `subagent-driven-development`, `syncing`, `archiving`, `requesting-code-review`, `receiving-code-review` | branch binding, hooks (`brainstorming`, `executing-plans`, `subagent-driven-development` and `requesting-code-review` also read bundled templates via `plugin-root`) | runs: the branch is bound with plain `git rev-parse --abbrev-ref HEAD`; hooks skipped; `plugin-root` falls back to the skill directory |
+| `dispatching-parallel-agents`, `test-driven-development`, `systematic-debugging`, `verification-before-completion` | bundled templates via `plugin-root` (`test-driven-development`, `systematic-debugging`), or no engine call at all (`dispatching-parallel-agents`, `verification-before-completion`) | runs: `plugin-root` falls back to the skill directory |
+| `testing` | `default-branch`, hooks | runs: the core is plain git |
+| `finishing-worktree` | branch parsing (the landing target comes from the branch name); squash and clean-up are plain git | **aborts** |
+| `finishing-feature` | branch parsing, the PR; clean-up is plain git | **aborts** |
+| `status` | `default-branch` and friends | runs, output identical to the full mode |
+
+The four aborting commands print `本命令依赖编排引擎(<原因>),lite 模式不可用;已中止,未做任何改动` with the reason that is true for that command (branch numbering, plus the PR for finishing-feature), make no git change, and never offer a half-manual worktree or PR path — a half-built orchestration cannot be finished later.
+
+### Upgrade notes for the state-less engine
+
+The unreleased redesign is breaking; the CHANGELOG entries carry the details:
+
+- `.speccode/state/` and `.speccode/memory/` are no longer read or written. Leftover directories are harmless; `/speccode:reset` offers to remove them, or delete them by hand.
+- `creating-feature` is the entry for **every** change; `creating-worktree` cuts sub-change branches from the feature branch inside its worktree.
+- `finishing-worktree` lands locally on the feature branch (no PR); `finishing-feature` opens the single PR to trunk for every feature.
+- `config.language` is retired; `init` no longer asks.
+- The in-repo `speccode/knowledge/` set is inert; move any content you still want into your instruction files or an external memory component.
+- The MCP contract version was raised three times since the last release (1 → 4): the knowledge, state, memory, and convenience tools answer `unknown tool` now; see the CHANGELOG for the exact lists.
 
 ## 12. Philosophy
 
@@ -292,17 +343,17 @@ speccode's methodology commands inherit five working philosophies:
 
 ## 13. Open Issues
 
-- **Windows not supported**: the current implementation only covers macOS / Linux and does not handle Windows path separators, shell differences, etc. (see R8). Whether to repeat the "macOS / Linux only" note in every command file, or state it once in this README — the current leaning is to state it centrally only in the README (this section + the dependencies block at the top of the document) rather than repeating it in every command markdown file.
+- **Windows not supported**: the current implementation only covers macOS / Linux and does not handle Windows path separators, shell differences, etc. (see R8). Whether to repeat the "macOS / Linux only" note in every command file, or state it once — the current leaning is to state it centrally only in this document (this section + the dependencies block at the top) rather than repeating it in every command markdown file.
 
 ## 14. ⚠ Important Warning
 
 The `.speccode/` directory is **not tracked by git and will not be added to `.gitignore`** in user projects — this is an explicit design decision of the plugin (speccode decouples from git's native mechanisms; all tracking management goes through explicit commands, and the plugin never edits `.gitignore` on the user's behalf).
 
-**What this means**: if you run `git clean -fdx` in this repo, `.speccode/config.json`, `state/` (`branches/`), `memory/`, and `sdd/` are all treated as "untracked/ignored files" and deleted along with them — you lose the current speccode config, the progress state of every active branch, and all session memory (corresponding to risk R4).
+**What this means**: if you run `git clean -fdx` in this repo, `.speccode/config.json`, its backups, `sdd/`, and `brainstorm/` are all treated as "untracked/ignored files" and deleted along with them — you lose the current speccode config and the SDD / brainstorm artifacts (corresponding to risk R4). You do **not** lose any requirement's progress: checklists and `Speccode-Sub` trailers are tracked in `speccode/`.
 
-`git clean -fd` (without `-x`) is gentler: `memory/` and `sdd/` are judged ignored because of the plugin's self-written `.gitignore` (content `*`), so `-fd` spares both; but `config.json`, `state/`, and `config.json.bak.*` are still ordinary untracked files, and **`-fd` deletes them too**.
+`git clean -fd` (without `-x`) is gentler: `sdd/` is judged ignored because of the plugin's self-written `.gitignore` (content `*`), so `-fd` spares it; but `config.json` and `config.json.bak.*` are still ordinary untracked files, and **`-fd` deletes them too**.
 
 **Recommendations**:
 
 - Before running any `git clean` variant, first confirm what `-x` and `-f` cover; if in doubt, dry-run with `git clean -n` first, or explicitly exclude the `.speccode/` path.
-- If `config.json` really is lost, rerun `/speccode:init` to rebuild it; when the files under `state/` are lost, the progress information of the corresponding branches cannot be recovered and must be re-registered via reconciliation against the actual current git state; a lost `memory/` means session memory is unrecoverable — only the committed documents under `speccode/` can rebuild context.
+- If `config.json` really is lost, rerun `/speccode:init` to rebuild it. Nothing else needs rebuilding: a feature's progress is read from its checklist and trailers, both tracked.
