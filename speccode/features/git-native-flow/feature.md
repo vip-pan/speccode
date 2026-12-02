@@ -41,7 +41,7 @@
 | testing | feature/testing | feature-worktree | done | 测试分支循环命令 `/speccode:testing`：先把 feature 分支、再将在飞子变更以 `merge --no-ff` 真实合并进基于 trunk 的测试分支 `test/<default-branch>`（`<worktree_dir>/test/` 专用 worktree，可丢弃、可重建），按清单记录的测试来源做集成测试；冲突即停；hooks 新增 `onTestMerged` / `onTested` |
 | checklist-status | feature/checklist-status | landing | done | 变更记录与确认门禁、三处 status |
 | remove-state-memory | refactor/remove-state-memory | checklist-status | done | 移除 state、reconcile、memory 及对应 verb 和 MCP tool；改 init、reset |
-| lite-engine-docs | — | 其余全部 | planned | 重画 lite 边界、引擎 verb 定稿、README、DESIGN、spec、CHANGELOG |
+| lite-engine-docs | feature/lite-engine-docs | 其余全部 | in_progress | 重画 lite 边界、引擎 verb 定稿、README、DESIGN、spec、CHANGELOG |
 
 - 状态取值（初版）：`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 - 本需求的子变更由旧版 creating-worktree 创建，分支名是 `<type>/<slug>`；新命名规则从本需求合入后的下一个需求起生效。
