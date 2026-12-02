@@ -1405,7 +1405,7 @@ test('the checklist template pre-seeds the test conventions and the finishing ro
     assert.ok(agents.includes(kept), `AGENTS.md must say: ${kept}`);
   }
   const changelog = readFileSync(join(__dirname, '..', 'CHANGELOG.md'), 'utf8').split('## [0.8.0]')[0];
-  assert.ok(changelog.includes('/speccode:testing') && changelog.includes('onTestMerged'), 'CHANGELOG announces testing and its events under [Unreleased]');
+  assert.ok(changelog.includes('/speccode:testing') && changelog.includes('onTestMerged'), 'CHANGELOG announces testing and its events in the sections newer than 0.8.0');
 });
 
 test('the test-branch loop in a real repo: real merges keep history, a re-merge after a fix is clean, a conflict aborts cleanly, rebuild and clean', () => {

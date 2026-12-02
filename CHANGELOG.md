@@ -1,4 +1,6 @@
-## [Unreleased]
+## [0.9.0] - 2026-12-03
+
+> EN: the git-native flow — every requirement is a numbered feature branch (`<type>/<id>-<title>`) checked out in its own worktree that holds only a tracked checklist; sub-changes are cut from it as `worktree/<id>-<title>` branches and land by squash with a `Speccode-Sub` trailer, and one PR per feature goes to trunk; the engine is stateless and settles at 11 verbs / 10 MCP tools (contract 4) — state, memory, reconcile and the knowledge set are retired; README and DESIGN rewritten for the stateless engine; BREAKING across the board.
 
 - Removed: **BREAKING** 三个便利 verb 与同名 MCP tool——`resolve-speccode-dir` / `resolve-worktree-dir` / `detect-remote` 删除(verb 14 → 11,tool 13 → 10,`CONTRACT_VERSION` 3 → 4):它们的逻辑是一条 git 命令或一次字段读取,回到命令正文——`speccodeDir` = `<主仓根>/.speccode`,`<worktree_dir>` 直接读 config 的 `worktree_dir`(缺省 `.speccode/worktrees`;空串或纯空白不再折叠成缺省,而是报错并提示修正),pr_tool 由 `git remote get-url origin` 与 `command -v` 判定;随之删除失去调用方的 `resolveWorktreeDir` / `worktreeDirIgnoreState` / `isPathInside` / `DEFAULT_WORKTREE_DIR` / `detectPrToolFromUrl` / `isInstalled`。升级路径:硬编码了这三个 tool 名的 MCP 配置改为读 config 或直接用 git;lite 锚点段换一行、改一行(`resolve-worktree-dir` 降级行删除;补上一直缺失的 `backup-config` → `cp` 降级行,时间戳与引擎同格式;`write-config` 的手写例外从「仅 init」扩到 reset),仍为 9 行。
 - Changed: 门面文档四份按无 state 引擎重写——README EN/CN(15 段;Install 段新增「能力 × 完整引擎 / lite」速览表并深链设计文档 §11;Quickstart、工作流、命令速览、拓扑图、对比表、transcript 全部按现行流程)与 DESIGN EN/CN(§1–§14 节号不变;§8「memory」原位替换为「清单即簿记」;§11 新增「完整引擎与 lite 模式」按命令详表与升级要点;风险表 R2 / R9 / R12 标注退役、新增 R14 / R15;§7 更正为「未知事件名不运行,返回 `ok: true` 并带 `warning`」——旧文误写为拒绝);demo GIF 按新流程重录——tape 除开头 source 会话脚本的一行外只键入真命令,输出来自会话脚本 `docs/assets/demo.sh`(斜杠命名的 shell 函数),录制期间不再键入任何输出文本或辅助命令。
@@ -326,7 +328,9 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.7.3...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/vip-pan/speccode/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/vip-pan/speccode/compare/v0.7.3...v0.8.0
 [0.7.3]: https://github.com/vip-pan/speccode/compare/v0.7.2...v0.7.3
 [0.7.2]: https://github.com/vip-pan/speccode/compare/v0.7.1...v0.7.2
 [0.7.1]: https://github.com/vip-pan/speccode/compare/v0.7.0...v0.7.1

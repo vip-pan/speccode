@@ -322,14 +322,14 @@ The four aborting commands print `本命令依赖编排引擎(<原因>),lite 模
 
 ### Upgrade notes for the state-less engine
 
-The unreleased redesign is breaking; the CHANGELOG entries carry the details:
+The redesign is breaking; the CHANGELOG entries carry the details:
 
 - `.speccode/state/` and `.speccode/memory/` are no longer read or written. Leftover directories are harmless; `/speccode:reset` offers to remove them, or delete them by hand.
 - `creating-feature` is the entry for **every** change; `creating-worktree` cuts sub-change branches from the feature branch inside its worktree.
 - `finishing-worktree` lands locally on the feature branch (no PR); `finishing-feature` opens the single PR to trunk for every feature.
 - `config.language` is retired; `init` no longer asks.
 - The in-repo `speccode/knowledge/` set is inert; move any content you still want into your instruction files or an external memory component.
-- The MCP contract version was raised three times since the last release (1 → 4): the knowledge, state, memory, and convenience tools answer `unknown tool` now; see the CHANGELOG for the exact lists.
+- The MCP contract version was raised three times since the previous release (1 → 4): the knowledge, state, memory, and convenience tools answer `unknown tool` now; see the CHANGELOG for the exact lists.
 
 ## 12. Philosophy
 
