@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 661a685e-release-0-9-0 | — | — | planned | 发布 0.9.0:版本号三处同步、CHANGELOG 定稿、设计文档与守卫随发版改写 |
+| 661a685e-release-0-9-0 | worktree/661a685e-release-0-9-0 | — | in_progress | 发布 0.9.0:版本号三处同步、CHANGELOG 定稿、设计文档与守卫随发版改写 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
