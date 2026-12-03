@@ -1016,7 +1016,8 @@ test('the old landing form is refused by git when the feature is checked out in 
   const { repo, trunk, feature, featureWt } = landingRepo();
   const r = spawnSync('git', ['checkout', feature], { cwd: repo, encoding: 'utf8' });
   assert.notEqual(r.status, 0, 'git refuses to check out a branch that is held by another worktree');
-  assert.match(r.stderr, /already used by worktree/);
+  assert.match(r.stderr, /already (?:checked out|used by worktree) at/,
+    'git 2.39 says "is already checked out at", newer git "is already used by worktree at": the fact under test is the refusal');
   assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), trunk, 'the main checkout is unchanged');
   sh(repo, 'worktree', 'remove', '--force', join(repo, '.speccode', 'worktrees', 'worktree', 'a1b2c3d4-cart'));
   sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', 'worktree/a1b2c3d4-cart');

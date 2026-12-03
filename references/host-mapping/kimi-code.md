@@ -5,10 +5,10 @@
 ## 安装
 
 1. Kimi Code:`/plugins install https://github.com/vip-pan/speccode`(待验证:仓库直装命令以 Kimi Code 官方文档为准)。
-2. 安装引擎 shim:
+2. 安装引擎(让 `speccode <verb>` 进入 PATH):`npm i -g speccode`,或在本仓检出后运行 shim 安装脚本:
 
    ```bash
-   bash scripts/install-shim.sh
+   npm i -g speccode   # 或在本仓检出内:bash scripts/install-shim.sh
    ```
 
 3. 验证:`speccode plugin-root --cwd .` 输出本插件根绝对路径。
@@ -19,11 +19,11 @@
 
 - **拉起命令**:已 `npm i -g speccode` 时直接 `speccode-mcp`(推荐,免 npx 冷启动);未安装时 `npx -y -p speccode speccode-mcp`(首拉较慢)。
 
-npm 包 `speccode` 当前**待首次发布**(`v*` tag CI 自动发布);发布前两种拉起形态均不可用,可先 `git clone` 本仓后以 `node <repo>/bin/speccode-mcp.mjs` 直调验证。
+npm 包 `speccode` 随 `v*` tag 由 CI 自动发布(已在 npm 上);也可以 `git clone` 本仓后以 `node <repo>/bin/speccode-mcp.mjs` 直调验证。
 
 升级提示:契约版本 4 起引擎只保留 11 个 verb(10 个 MCP tool),此前版本多出的 tool(契约 3 的三个便利类,以及更早的 state / memory 与知识集类)已退役——硬编码了旧 tool 名的宿主配置会收到 `-32602 unknown tool`;契约版本见 `node bin/speccode.mjs contract-version`,现行 tool 清单见 MCP `tools/list` 与设计文档 §11。
 
-- **项目级配置**(可随 repo 共享;宿主 MCP 配置入口,**待验证**(以下为标准 stdio 形态参考);npm 形态待首次发布):
+- **项目级配置**(可随 repo 共享;宿主 MCP 配置入口,**待验证**(以下为标准 stdio 形态参考)):
 
 ```json
 {

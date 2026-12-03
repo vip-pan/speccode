@@ -280,8 +280,8 @@ Claude Code is the primary host; five more hosts install from this same reposito
 
 The engine reaches the skills through either of two channels (they can coexist):
 
-- **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — pending the first npm publish; until then, `bash scripts/install-shim.sh` from a checkout, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
-- **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp` — likewise available after the first publish; per-host registration samples live in `references/host-mapping/`.
+- **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — or, from a checkout, `bash scripts/install-shim.sh`, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
+- **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp`; per-host registration samples live in `references/host-mapping/`.
 
 Publishing is tag-triggered CI (`v*` tags; needs the one-time repo secret `NPM_TOKEN`).
 
