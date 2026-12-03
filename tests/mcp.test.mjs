@@ -100,6 +100,33 @@ test('tools/call rejects unknown tools and non-object arguments with -32602', ()
   assert.equal(s.handleMessage(req(3, 'tools/call', { name: 'read-config', arguments: 'x' })).error.code, -32602);
 });
 
+test('tools/call rejects names inherited from Object.prototype with -32602 unknown tool', () => {
+  const s = mk();
+  for (const name of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__']) {
+    const r = s.handleMessage(req(3, 'tools/call', { name, arguments: {} }));
+    assert.equal(r.error?.code, -32602, name);
+    assert.equal(r.error.message, `unknown tool: ${name}`);
+  }
+});
+
+// A name that is not a string is no tool either, whatever coercion would do with it. Objects and arrays take
+// their JSON form (String() throws on an object whose toString is not callable), every other type keeps the text
+// String() gives it, and a value JSON cannot represent gets a fixed wording instead of an internal error
+test('tools/call answers -32602 for any name that is not a string, whatever coercion would do with it', () => {
+  const s = mk();
+  const circular = {}; circular.self = circular;
+  for (const [name, shown] of [
+    [123, '123'], [true, 'true'], [null, 'null'], [undefined, 'undefined'],
+    [Infinity, 'Infinity'], [NaN, 'NaN'], [1n, '1'], [Symbol('desc'), 'Symbol(desc)'],
+    [{ toString: 1 }, '{"toString":1}'], [[1, 2], '[1,2]'],
+    [circular, '[unserializable name]'], [{ toJSON: () => undefined, toString: 1 }, '[unserializable name]'],
+  ]) {
+    const r = s.handleMessage(req(3, 'tools/call', { name, arguments: {} }));
+    assert.equal(r.error?.code, -32602, shown);
+    assert.equal(r.error.message, `unknown tool: ${shown}`);
+  }
+});
+
 test('unknown methods → -32601, malformed requests → -32600, runVerb throw → -32603', () => {
   const s = mk();
   assert.equal(s.handleMessage(req(9, 'nope')).error.code, -32601);
@@ -224,4 +251,20 @@ test('tools/call exposes parse-branch and new-branch-id with the same results as
   assert.equal(id.result.isError, false);
   assert.match(id.result.structuredContent.id, /^[0-9a-f]{8}$/);
   rmSync(repo, { recursive: true, force: true });
+});
+
+test('e2e: a prototype name and a non-string name reach the real server as -32602 unknown tool', async (t) => {
+  const repo = makeRepo();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const { parsed } = await rpcSession(repo, [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '0' } } },
+    { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'toString', arguments: {} } },
+    { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: { toString: 1 }, arguments: {} } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: [1, 2], arguments: {} } },
+  ]);
+  assert.deepEqual(parsed.slice(1).map((m) => m.error), [
+    { code: -32602, message: 'unknown tool: toString' },
+    { code: -32602, message: 'unknown tool: {"toString":1}' },
+    { code: -32602, message: 'unknown tool: [1,2]' },
+  ]);
 });

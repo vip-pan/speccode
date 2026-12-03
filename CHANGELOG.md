@@ -1,3 +1,7 @@
+## [Unreleased]
+
+- Fixed: `runVerb` 与 MCP `callTool` 只认分派表自身的键——此前 `VERBS[verb]` / `TOOL_META[name]` 是裸下标查表,`toString` / `constructor` / `__proto__` 这类 `Object.prototype` 上的名字会命中继承成员:`speccode toString` 以退出码 0 打印 `"[object Undefined]"`,`speccode constructor` 把参数对象当结果打印,`tools/call` 对 `toString` / `constructor` 返回 `isError:false` 的伪结果;现在这些名字按未知 verb(`{ok:false, error:"unknown verb: <名字>"}`,CLI 退出码 1)与未知 tool(`-32602 unknown tool: <名字>`)处理。非字符串的 `name` 一律回 `-32602`:会抛错的对象(如带不可调用 `toString` 的对象、循环引用)此前落到 `-32603 internal error`;对象 / 数组的文案改为 JSON 形式(如 `[object Object]` → `{}`),数字 / 布尔 / `null` / `undefined` 的文案不变。合法 verb / tool 的行为、错误文案与契约版本不变。
+
 ## [0.9.0] - 2026-12-03
 
 > EN: the git-native flow — every requirement is a numbered feature branch (`<type>/<id>-<title>`) checked out in its own worktree that holds only a tracked checklist; sub-changes are cut from it as `worktree/<id>-<title>` branches and land by squash with a `Speccode-Sub` trailer, and one PR per feature goes to trunk; the engine is stateless and settles at 11 verbs / 10 MCP tools (contract 4) — state, memory, reconcile and the knowledge set are retired; README and DESIGN rewritten for the stateless engine; BREAKING across the board.

@@ -28,6 +28,13 @@ test('runVerb rejects unknown verbs with ok:false', () => {
   assert.deepEqual(runVerb('nope', {}), { ok: false, error: 'unknown verb: nope' });
 });
 
+// 'toString' and its siblings exist on every object: a bare table lookup would run them as the handler
+test('runVerb rejects names inherited from Object.prototype as unknown verbs', () => {
+  for (const v of ['toString', 'constructor', 'valueOf', 'hasOwnProperty', '__proto__', 'propertyIsEnumerable', 'toLocaleString', 'isPrototypeOf']) {
+    assert.deepEqual(runVerb(v, { cwd: '/' }), { ok: false, error: `unknown verb: ${v}` }, v);
+  }
+});
+
 test('runVerb guards payload verbs against a non-object payload', () => {
   for (const payload of ['str', null, 42]) {
     assert.deepEqual(
