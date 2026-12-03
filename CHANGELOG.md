@@ -1,3 +1,7 @@
+## [Unreleased]
+
+- Changed: 发布纪律的三条后续——`support/speccode-workflow` 的「发布纪律」新增发版 chore 的任务清单(版本与 CHANGELOG 定稿同提交、`v<version>` tag、GitHub Release、核实 npm 上线),门面守卫钉住这份清单;门面守卫里契约升级句的判定抽成纯函数并自测,补两个分支——最新发布段自己没有 bump 时要求设计文档写「未升」并核对 CHANGELOG 在册的最后一个 bump 的终点等于引擎契约版本、`[Unreleased]` 的首个 bump 必须接上一发布段的终点;`hook-event-integration` 规格「hook shell 执行语义」补正向场景「不读 stdin 且退出 0 的 hook 按成功处理」。
+
 ## [0.9.0] - 2026-12-03
 
 > EN: the git-native flow — every requirement is a numbered feature branch (`<type>/<id>-<title>`) checked out in its own worktree that holds only a tracked checklist; sub-changes are cut from it as `worktree/<id>-<title>` branches and land by squash with a `Speccode-Sub` trailer, and one PR per feature goes to trunk; the engine is stateless and settles at 11 verbs / 10 MCP tools (contract 4) — state, memory, reconcile and the knowledge set are retired; README and DESIGN rewritten for the stateless engine; BREAKING across the board.
