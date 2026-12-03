@@ -142,30 +142,112 @@ test('the facade documents hardcode no version and no test count', () => {
     for (const m of text.matchAll(/\b\d{2,}\/\d{2,}\b/g)) assert.fail(`${name} looks like a test count: ${m[0]}`);
     for (const m of text.matchAll(/\b\d+\s*(passing\s+|failing\s+)?(tests?|test cases)\b|\d+\s*个\s*(测试(用例)?|用例)/g)) assert.fail(`${name} looks like a test count: ${m[0]}`);
   }
-  // the one version statement the design document makes is derived, not typed: its contract-upgrade sentence must agree
-  // with the CHANGELOG bumps since the last release, which must step by one onto the engine's contract version.
   // One entry per version heading, newest first
   const sections = read('CHANGELOG.md').split(/^## /m).slice(1).filter((s) => s.startsWith('['));
-  const bumpsIn = (text) => [...text.matchAll(/(?:契约版本|`CONTRACT_VERSION`) (\d+) → (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]).sort((a, b) => a[0] - b[0]);
   // the release discipline the spec states: a version bump never lands without its CHANGELOG section
   for (const v of versions) assert.ok(sections.some((s) => s.startsWith(`[${v}]`)), `the CHANGELOG carries the section of version ${v}`);
-  // the bumps counted are those under [Unreleased] while it records any, otherwise those of the newest release —
-  // the same entries once they are finalized under a version heading
+  // the one version statement the design document makes is derived, not typed (contractUpgradeProblems below)
+  assert.deepEqual(contractUpgradeProblems({ sections, design: DESIGN, contractVersion: CONTRACT_VERSION }), []);
+});
+
+// The one version statement the design document makes is derived, not typed: its contract-upgrade sentence must
+// agree with the CHANGELOG. One entry per version heading, newest first; the bumps counted are those under
+// [Unreleased] while it records any, otherwise those of the newest release — the same entries once they are
+// finalized under a version heading. Pure: the real-file test above and the state table below both call it.
+const bumpsIn = (text) => [...text.matchAll(/(?:契约版本|`CONTRACT_VERSION`) (\d+) → (\d+)/g)].map((m) => [Number(m[1]), Number(m[2])]).sort((a, b) => a[0] - b[0]);
+const upgradeSentence = (md) => md.split('\n').find((l) => /contract version was (?:raised|not raised)\b|MCP 契约版本相对/.test(l)) ?? '';
+const COUNT_WORDS = { en: ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], cn: ['零', '一', '两', '三', '四', '五', '六', '七', '八', '九', '十'] };
+
+function contractUpgradeProblems({ sections, design, contractVersion }) {
+  const problems = [];
   const [newest = ''] = sections;
   const unreleased = newest.startsWith('[Unreleased]');
   const underUnreleased = unreleased ? bumpsIn(newest) : [];
   const bumps = underUnreleased.length >= 1 ? underUnreleased : bumpsIn(sections[unreleased ? 1 : 0] ?? '');
-  assert.ok(bumps.length >= 1, 'the CHANGELOG records no contract bump for the upgrade sentence to count: a release without a bump rewrites the design document\'s upgrade sentence and this assertion together');
-  bumps.forEach(([, to], i) => assert.equal(to, bumps[0][0] + i + 1, `contract bump ${i + 1} steps by one`));
-  assert.equal(bumps.at(-1)[1], CONTRACT_VERSION, 'the bumps end at the engine\'s contract version');
-  const [first] = bumps[0], times = bumps.length;
-  const ENGLISH = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'], HANZI = ['零', '一', '两', '三', '四', '五', '六', '七', '八', '九', '十'];
-  assert.ok(times < ENGLISH.length, 'the count words cover the number of bumps');
-  for (const [lang, md] of Object.entries(DESIGN)) {
-    const sentence = md.split('\n').find((l) => /contract version was raised|MCP 契约版本/.test(l));
-    assert.ok(sentence?.includes(`(${first} → ${CONTRACT_VERSION})`), `${lang}: the upgrade sentence spans ${first} → ${CONTRACT_VERSION} as the CHANGELOG records`);
-    assert.ok(lang === 'en' ? sentence.includes(times === 1 ? 'raised once' : `raised ${ENGLISH[times]} times`) : sentence.includes(`升了${HANZI[times]}次`), `${lang}: the upgrade sentence counts the ${times} bumps`);
+  if (bumps.length < 1) {
+    // a release that did not touch the contract: the sentence must say so, not repeat the previous count
+    const saysNotRaised = { en: /was not raised since the previous release/.test(upgradeSentence(design.en)), cn: /未升/.test(upgradeSentence(design.cn)) };
+    for (const [lang, ok] of Object.entries(saysNotRaised)) {
+      if (!ok) problems.push(`${lang}: the CHANGELOG records no contract bump, so the upgrade sentence must say the contract version was not raised since the previous release`);
+    }
+    // … and the last bump the CHANGELOG records must still end at the engine's contract version: an engine bump
+    // that never reached the CHANGELOG would otherwise pass unnoticed behind a "not raised" sentence
+    const onRecord = sections.flatMap(bumpsIn).sort((a, b) => a[0] - b[0]).at(-1)?.[1];
+    if (onRecord !== undefined && onRecord !== contractVersion) {
+      problems.push(`the newest contract bump on record ends at ${onRecord}, not at the engine's contract version ${contractVersion}`);
+    }
+    return problems;
   }
+  if (bumps === underUnreleased) {
+    // the first unreleased bump continues where the newest release stopped (nothing to continue from after a
+    // release without bumps)
+    const previousEnd = bumpsIn(sections[1] ?? '').at(-1)?.[1];
+    if (previousEnd !== undefined && bumps[0][0] !== previousEnd) {
+      problems.push(`the first unreleased contract bump starts at ${bumps[0][0]} but the newest release ends at ${previousEnd}`);
+    }
+  }
+  bumps.forEach(([, to], i) => { if (to !== bumps[0][0] + i + 1) problems.push(`contract bump ${i + 1} steps by one`); });
+  if (bumps.at(-1)[1] !== contractVersion) problems.push('the bumps end at the engine\'s contract version');
+  const [first] = bumps[0], times = bumps.length;
+  if (times >= COUNT_WORDS.en.length) { problems.push('the count words cover the number of bumps'); return problems; }
+  for (const [lang, md] of Object.entries(design)) {
+    const sentence = upgradeSentence(md);
+    if (!sentence.includes(`(${first} → ${contractVersion})`)) problems.push(`${lang}: the upgrade sentence spans ${first} → ${contractVersion} as the CHANGELOG records`);
+    const counted = lang === 'en' ? sentence.includes(times === 1 ? 'raised once' : `raised ${COUNT_WORDS.en[times]} times`) : sentence.includes(`升了${COUNT_WORDS.cn[times]}次`);
+    if (!counted) problems.push(`${lang}: the upgrade sentence counts the ${times} bumps`);
+  }
+  return problems;
+}
+
+test('the contract-upgrade guard decides every CHANGELOG state it can meet', () => {
+  // one synthetic section per version heading; the bump line copies the real CHANGELOG's wording
+  const changelogSection = (name, bumps = []) => [name, ...bumps.map(([from, to]) => `- Removed: 便利类 tool 删除(契约版本 ${from} → ${to})。`)].join('\n');
+  const said = (en, cn) => ({ en: `- ${en}`, cn: `- ${cn}` });
+  const raised3 = said('The MCP contract version was raised three times since the previous release (1 → 4): …', 'MCP 契约版本相对上一个发布版升了三次(1 → 4):…');
+  const raised2 = said('The MCP contract version was raised two times since the previous release (1 → 4): …', 'MCP 契约版本相对上一个发布版升了两次(1 → 4):…');
+  const notRaised = said('The MCP contract version was not raised since the previous release: …', 'MCP 契约版本相对上一个发布版未升:…');
+  const saidOnce = (from, to) => said(`The MCP contract version was raised once since the previous release (${from} → ${to}): …`, `MCP 契约版本相对上一个发布版升了一次(${from} → ${to}):…`);
+  const run = (sections, design, contractVersion) => contractUpgradeProblems({ sections, design, contractVersion });
+  const three = changelogSection('[9.9.9] - 2026-12-03', [[1, 2], [2, 3], [3, 4]]);
+  const none = changelogSection('[9.9.8] - 2027-01-05');
+  const unreleased = (bumps) => changelogSection('[Unreleased]', bumps);
+  const NOT_RAISED = 'the CHANGELOG records no contract bump, so the upgrade sentence must say the contract version was not raised since the previous release';
+  // just released: [Unreleased] records no bump, the newest release records three
+  assert.deepEqual(run([unreleased(), three, none], raised3, 4), []);
+  assert.deepEqual(run([unreleased(), three, none], raised2, 4), [`en: the upgrade sentence counts the 3 bumps`, `cn: the upgrade sentence counts the 3 bumps`]);
+  // a release that did not touch the contract: the old count is stale, the sentence must say the version was not raised
+  assert.deepEqual(run([unreleased(), none, three], notRaised, 4), []);
+  assert.deepEqual(run([unreleased(), none, three], raised3, 4), [`en: ${NOT_RAISED}`, `cn: ${NOT_RAISED}`]);
+  // the wording is pinned, not just the idea: "not raised" without "since the previous release" is not enough
+  assert.deepEqual(run([unreleased(), none, three], { en: '- The MCP contract version was not raised: …', cn: notRaised.cn }, 4), [`en: ${NOT_RAISED}`]);
+  // no bump in sight: the last bump on record must still end at the engine's contract version
+  assert.deepEqual(run([unreleased(), none, three], notRaised, 99), ['the newest contract bump on record ends at 4, not at the engine\'s contract version 99']);
+  // the first unreleased bump continues where the newest release stopped
+  assert.deepEqual(run([unreleased([[4, 5]]), three], saidOnce(4, 5), 5), []);
+  assert.deepEqual(run([unreleased([[5, 6]]), three], saidOnce(5, 6), 6), ['the first unreleased contract bump starts at 5 but the newest release ends at 4']);
+  // after a release without bumps there is nothing to continue from — the older section's end does not count
+  assert.deepEqual(run([unreleased([[9, 10]]), none, three], saidOnce(9, 10), 10), []);
+  // steps of one, ending at the engine's contract version
+  assert.deepEqual(run([unreleased([[4, 6]]), three], saidOnce(4, 6), 6), ['contract bump 1 steps by one']);
+  assert.deepEqual(run([unreleased([[4, 5]]), three], saidOnce(4, 5), 6),
+    ['the bumps end at the engine\'s contract version', 'en: the upgrade sentence spans 4 → 6 as the CHANGELOG records', 'cn: the upgrade sentence spans 4 → 6 as the CHANGELOG records']);
+  // more bumps than the count words cover
+  assert.deepEqual(run([unreleased(Array.from({ length: 11 }, (_, i) => [4 + i, 5 + i])), three], saidOnce(4, 15), 15), ['the count words cover the number of bumps']);
+});
+
+// the release discipline prose is where a release chore starts from. The pin reads the checklist subsection only:
+// the rules paragraph above it has always mentioned the tag and the GitHub Release, so a whole-section search
+// stayed green when either step was deleted
+test('the workflow skill hands a release chore its checklist: tag, GitHub Release and the npm verification', () => {
+  const discipline = section(read('support/speccode-workflow/SKILL.md'), '发布纪律');
+  const at = discipline.indexOf('### 发版 chore 的任务清单');
+  assert.ok(at >= 0, '发布纪律 carries the「发版 chore 的任务清单」subsection a release chore starts from');
+  const steps = discipline.slice(at).split('\n').filter((l) => /^\d+\. \*\*/.test(l));
+  assert.equal(steps.length, 4, 'the checklist has four steps');
+  assert.match(steps[0], /package\.json.*\.claude-plugin\/plugin\.json.*\.zcode-plugin\/plugin\.json.*CHANGELOG\.md.*YYYY-MM-DD.*同一个提交/, 'step 1 finalizes the three versions and the dated CHANGELOG section in one commit');
+  assert.match(steps[1], /v<version>.*tag/, 'step 2 tags the merge commit');
+  assert.match(steps[2], /GitHub Release.*CHANGELOG/, 'step 3 opens the GitHub Release from the CHANGELOG section');
+  assert.match(steps[3], /npm view speccode@<version>.*latest/, 'step 4 verifies the version on npm and the latest tag');
 });
 
 test('README installs the lite boundary honestly: a summary table in Install and a deep link into DESIGN §11', () => {
