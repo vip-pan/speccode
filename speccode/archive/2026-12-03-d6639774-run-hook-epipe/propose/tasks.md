@@ -47,6 +47,12 @@
 - 变异验证(E1,一次性副本,6 个变异):退回不带 `warning` / 三种判定各去掉一处 `...warning` / `warning` 顶替判定(hook 不运行)→ 5 个均被退回用例抓住;去掉 `wx` → 全绿(未钉,见 m4)。CLI 端到端:`TMPDIR` 指向不存在的目录时 `run-hook` 输出 `hook.warning`,正常路径输出不变,两种情况退出码都是 0。
 - 顺带核实的事实:真实的超时在 `spawnSync` 上同时带 `error(ETIMEDOUT)` 与 `signal`,映射先看 `error`,文案是 `spawnSync sh ETIMEDOUT`;`terminated by <signal>` 只有注入式 spawn 只给 signal 时才出现。修复前后一致,不是本次改动引入;退回用例的超时断言因此不绑死文案(`/ETIMEDOUT/`)。
 
+## F. PR 阶段的修正(PR #77 首次 CI 红)
+
+- [x] F1 `tests/hooks.test.mjs`:退回用例里「非零退出」那条断言改用先读完 stdin 的 hook(`cat > /dev/null; exit 3`)。原因:这条断言原先用不读 stdin 的 `exit 3`,而退回路径走的正是管道——写入撞上 hook 先退出就报 `spawnSync sh EPIPE`,正是本变更加以消除、且规格写明「退回路径不作保证」的那个竞态;断言越界了,实现不变。macOS 上写入总是先完成,本地全绿;GitHub 的 Linux runner 上必然撞上(PR 首次 CI 变红),Linux 容器(node:24-slim)里复现为 60 次失败 11 次。修正后同一容器里该用例连跑 340 次 0 失败,整份 hooks 用例连跑 6 次 0 失败;超时那条(`sleep 5` + 200ms)不动——hook 活得比写入久,没有竞态。
+- 过程上的偏离(如实记录):子变更已落地、清单已归档、PR 已开。按清单约定「落地后只能新增子变更修正」,这一行测试应当另走一遍子变更链路(把清单移回、加行、proposing / applying / review / 落地 / 再归档);为一个一行的测试修正这样走不成比例,改为直接在 feature 分支上补一个提交(不改写落地提交),并在这里留痕。「finishing-feature 归档之后 PR 变红」是流程里的一个空白,记为后续项。
+- 顺带核实的事实:CHANGELOG 顶部带着未解决的冲突标记时,合并后的树上全量测试仍全绿(A + C 的合并演练)——现有守卫不拦冲突标记,记为后续可加的钉子。
+
 ## 收尾路由(不设勾选)
 
 syncing(无 delta)→ archiving → finishing-worktree → finishing-feature。
