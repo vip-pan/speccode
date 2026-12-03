@@ -263,6 +263,16 @@ test('knowledge verbs are unknown verbs now (exit 1, ok:false, "unknown verb" er
   rmSync(repo, { recursive: true, force: true });
 });
 
+test('names inherited from Object.prototype are unknown verbs too (exit 1, ok:false)', () => {
+  const repo = makeRepo();
+  for (const v of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+    const { code, json } = runCli(repo, v, '--cwd', repo);
+    assert.equal(code, 1, `${v} must be rejected`);
+    assert.deepEqual(json, { ok: false, error: `unknown verb: ${v}` });
+  }
+  rmSync(repo, { recursive: true, force: true });
+});
+
 test('parse-branch prints the parse result and exits 1 on an invalid or missing name', () => {
   const repo = makeRepo();
   const good = runCli(repo, 'parse-branch', '--cwd', repo, '--branch', 'feature/a1b2c3d4-checkout-flow');
