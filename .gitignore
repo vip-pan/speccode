@@ -25,3 +25,7 @@ opencode.json
 .mcp.json
 node_modules/
 package-lock.json
+.codex/
+.agents/skills/codemap-*/
+.agents/skills/code-index-*/
+.agents/mcp.json

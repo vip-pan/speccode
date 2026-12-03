@@ -111,7 +111,7 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 | `get_dependencies` | Find all symbols that reference a given symbol. |
 | `get_graph_stats` | Graph statistics: file/symbol/edge counts. |
 | `search_knowledge` | Business rules and architecture docs from codeindex. |
-| `query_cypher` | Count/aggregate structural queries: "how many functions in X?", "which class has most methods?", duplicate names, cross-cutting analysis. |
+| `run_native_query` | Discover engine/schema, then run native SQL (SQLite) or Cypher (LadybugDB). Count/aggregate structural queries: "how many functions in X?", "which class has most methods?", duplicate names, cross-cutting analysis. |
 
 
 **Name resolution:** Pass `symbol_name` — simple name (`parse_config`) or qualified (`ClassName.method`). No module prefix needed. `ClassName:method` (Lua) and `ClassName::method` (C++/Rust) forms resolve automatically. **Symbol ID:** `filepath:kind:scopedName` (e.g. `player.py:method:Player.attack`, `models.py:class:Outer.Inner`)
@@ -124,7 +124,8 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 - **Use `search_code` first**, not broad `find_symbol` prefix queries.
 - **Use batch queries:** `search_code({matches: ["A", "B"]})`, `find_symbol({symbol_name: ["X", "Y"]})`.
 - **For obvious single-file bugs: skip codemap.** Error → Read → Edit.
-- **Counting or aggregation questions** (how many, which has most, rank by): use `query_cypher`, NOT read/grep.
+- **Counting or aggregation questions** (how many, which has most, rank by): use `run_native_query`, NOT read/grep. First discover engine and schema with run_native_query action=schema.
+- **Framework call gaps:** use `codemap-rule-authoring` for evidenced event/dispatch/routing conventions; validate the rule and inferred calls.
 - **If a subagent is needed, use `general`, not `explore`** (`explore` does not support MCP and cannot call codemap tools).
 
 <!-- codemap:end -->
