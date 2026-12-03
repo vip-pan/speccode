@@ -5,7 +5,7 @@
   "description": "Multi-requirement parallel development, in-repo spec hosting, standardized PR flow, and SDD methodology for coding-agent CLIs — process orchestration plugin and engine.",
   "license": "MIT",
   "homepage": "https://github.com/vip-pan/speccode",
-  "repository": "https://github.com/vip-pan/speccode",
+  "repository": { "type": "git", "url": "git+https://github.com/vip-pan/speccode.git" },
   "keywords": ["workflow", "git", "worktree", "pr", "sdd", "tdd", "hooks", "coding-agent", "mcp"],
   "bin": { "speccode": "bin/speccode.mjs", "speccode-mcp": "bin/speccode-mcp.mjs" },
   "files": ["bin", "lib", "skills", "hooks", "references"],

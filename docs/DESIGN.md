@@ -192,7 +192,7 @@ The config's `hooks` field maps fixed lifecycle events to shell commands, trigge
 | `onSynced` | syncing |
 | `onArchived` | archiving |
 
-**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result` when available (`pr_number` only with PRs — finishing-feature).
+**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result` when available (`pr_number` only with PRs — finishing-feature). stdin is normally a plain file (a stream again only when no private directory can be created), so a hook must not branch on its kind (`[ -S /dev/stdin ]`, `[ -s /dev/stdin ]`); reading it to EOF behaves as before.
 
 **Failure semantics: warn-only**. Each hook has a 30-second timeout; whether the hook is missing, times out, exits non-zero, or throws, `run-hook` always exits 0, with the error folded into the `hook` field of the returned JSON — **a hook can never interrupt the main command**. Without the engine, hooks are skipped silently.
 
@@ -280,8 +280,8 @@ Claude Code is the primary host; five more hosts install from this same reposito
 
 The engine reaches the skills through either of two channels (they can coexist):
 
-- **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — pending the first npm publish; until then, `bash scripts/install-shim.sh` from a checkout, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
-- **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp` — likewise available after the first publish; per-host registration samples live in `references/host-mapping/`.
+- **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — or, from a checkout, `bash scripts/install-shim.sh`, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
+- **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp`; per-host registration samples live in `references/host-mapping/`.
 
 Publishing is tag-triggered CI (`v*` tags; needs the one-time repo secret `NPM_TOKEN`).
 

@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+- Fixed: `run-hook` 对不读 stdin 的 hook 不再误报失败——此前载荷经管道写入 hook 进程的 stdin,hook 在写入完成之前退出时写入得到 `spawnSync sh EPIPE`,被折叠成 `hook.ok=false`(GitHub Actions 的 Linux runner 上偶发:main 的 tests 工作流因 `tests/cli.test.mjs` 的 run-hook 用例红过一次);现在载荷放在一个私有目录(0700)里的 0600 文件中作为 hook 的 stdin,hook 结束后删除目录,删除失败也不改写 hook 的判定;目录建不出来或载荷写不进去时退回原来的管道写法,结果带一条 `warning`(`payload not staged (<原因>); piped to the hook`),`ok` 仍由 hook 的退出状态决定。可见变化:hook 看到的 stdin 通常是普通文件而不是流(此前是套接字,行为同管道;退回管道写法时仍是流)——`[ -S /dev/stdin ]` 从真变假,Linux 上 `[ -s /dev/stdin ]` 从假变真;`sh -c <命令>`、工作目录、超时与 warn-only 语义不变。
+- Changed: 发版后的文档与元数据收尾——npm 包已发布,门面文档与宿主映射文档里「npm 包待首次发布」的说法(10 个文件 18 行)改为现状,host-mapping 里 npx / npm 形态的标记改为「待验证」;`package.json` 的 `repository` 改为对象形式(`npm publish` 不再为此告警);`[0.1.0]` 的链接引用改指现仓;`tests/docs-alignment.test.mjs` 新增两条守卫(门面文档与 host-mapping 不得再出现「待首次发布」类措辞;README 双语对比表含 lite 与 MCP 能力行);`tests/cli.test.mjs` 对 git 报错文案的断言放宽(`is already checked out at` / `is already used by worktree at` 都接受,对应新旧两版 git);`tests/zcode-adapter.test.mjs` 钉住 `repository` 的对象形式;`pr-tool-integration` 规格「pr_tool 安装校验」的文字对齐 init 现行行为(未安装时询问是否降级,最终值经用户确认后才落盘),行为不变。
 - Changed: 发布纪律的三条后续——`support/speccode-workflow` 的「发布纪律」新增发版 chore 的任务清单(版本与 CHANGELOG 定稿同提交、`v<version>` tag、GitHub Release、核实 npm 上线),门面守卫钉住这份清单;门面守卫里契约升级句的判定抽成纯函数并自测,补两个分支——最新发布段自己没有 bump 时要求设计文档写「未升」并核对 CHANGELOG 在册的最后一个 bump 的终点等于引擎契约版本、`[Unreleased]` 的首个 bump 必须接上一发布段的终点;`hook-event-integration` 规格「hook shell 执行语义」补正向场景「不读 stdin 且退出 0 的 hook 按成功处理」。
 
 ## [0.9.0] - 2026-12-03
@@ -351,4 +353,4 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 [0.2.2]: https://github.com/vip-pan/speccode/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/vip-pan/speccode/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vip-pan/speccode/compare/99797ad...v0.2.0
-[0.1.0]: https://github.com/vip-pan/speccode-development/commit/99797ad
+[0.1.0]: https://github.com/vip-pan/speccode/commit/99797ad

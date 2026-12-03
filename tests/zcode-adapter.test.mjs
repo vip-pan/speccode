@@ -42,11 +42,13 @@ test('version triple-sync: package.json == .claude-plugin == .zcode-plugin', () 
   assert.equal(pkg.version, zc.version, 'package.json 与 .zcode-plugin 版本必须一致');
 });
 
-test('npm metadata shape: bin exposes both engine fronts, files whitelist, zero deps', () => {
+test('npm metadata shape: bin exposes both engine fronts, files whitelist, zero deps, repository object', () => {
   const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
   assert.equal(pkg.bin?.speccode, 'bin/speccode.mjs');
   assert.equal(pkg.bin?.['speccode-mcp'], 'bin/speccode-mcp.mjs');
   assert.deepEqual([...pkg.files].sort(), ['bin', 'hooks', 'lib', 'references', 'skills']);
   assert.equal(pkg.dependencies, undefined, '零第三方依赖不变量');
   assert.equal(pkg.type, 'module');
+  // npm turns a string repository into this object at publish time and warns: keep the object form
+  assert.deepEqual(pkg.repository, { type: 'git', url: 'git+https://github.com/vip-pan/speccode.git' }, 'repository 是对象形式');
 });
