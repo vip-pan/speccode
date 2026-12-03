@@ -195,8 +195,11 @@ test('runHook falls back to the pipe when the payload cannot be staged, and warn
   const r = runHook({ hooks: { onSynced: `cat > "${out}"` } }, 'onSynced', fields, { spawnCwd: dir });
   assert.deepEqual(r, { ran: true, ok: true, warning });
   assert.equal(readFileSync(out, 'utf8'), JSON.stringify(fields) + '\n');
-  // the warning rides along on each failing verdict too (non-zero exit, timeout); it never replaces it
-  assert.deepEqual(runHook({ hooks: { onSynced: 'exit 3' } }, 'onSynced', {}, { spawnCwd: dir }),
+  // the warning rides along on each failing verdict too (non-zero exit, timeout); it never replaces it. Over
+  // the pipe a hook that exits without reading its stdin can beat the write (EPIPE: the race the staging
+  // removes, and the reason the fallback guarantees nothing), so the exiting hook drains the payload first;
+  // the sleeping hook outlives the write by construction
+  assert.deepEqual(runHook({ hooks: { onSynced: 'cat > /dev/null; exit 3' } }, 'onSynced', {}, { spawnCwd: dir }),
     { ran: true, ok: false, exitCode: 3, error: 'exit code 3', warning });
   const timedOut = runHook({ hooks: { onPlanned: 'sleep 5' } }, 'onPlanned', {}, { spawnCwd: dir, timeoutMs: 200 });
   assert.equal(timedOut.ok, false);
