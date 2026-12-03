@@ -7,7 +7,7 @@
 - **目标**:新增守卫 `tests/conflict-markers.test.mjs`:受跟踪的 Markdown(`git ls-files '*.md'`)不得带行首的两侧合并冲突标记(`<<<<<<< ` / `>>>>>>> `);单独一行的 `=======` 是合法的 Markdown 标题下划线(setext heading),不拦。
 - **动机**:每个 feature 都往 `CHANGELOG.md` 的 `[Unreleased]` 顶部插条目,后合的分支必然在那里冲突、要手工解决;漏掉标记时现有门面守卫只看 `## [版本]` 标题行与几句特定的话,全量测试照样全绿——2026-12-03 演练 #77 与 #78 的合并时实测:带冲突标记的 CHANGELOG 被提交后全量 271/271 全绿。标记在 Markdown 里不影响任何语法,会一路合进 trunk,直到有人去读才发现。
 - **范围**:`tests/conflict-markers.test.mjs`(标记识别的纯函数 + 自测;在临时 git 仓库里验证「只看受跟踪的文件、行号可定位」;对真实仓库断言为空);`CHANGELOG.md` 的 `[Unreleased]` 加一条 Added。子变更:`conflict-marker-guard`(单子变更沿用父标题)。
-- **不做**:不扩展到 Markdown 之外的文件类型(代码与配置里的标记会先被语法检查或测试拦住);不提供白名单或豁免注释——需要展示标记的文档把标记写在行中(行首才算);不改既有门面守卫 `tests/docs-alignment.test.mjs`;不改 `AGENTS.md`(它的「测试约定」不逐文件列举)。
+- **不做**:不扩展到 Markdown 之外的文件类型(初稿的理由「代码与配置里的标记会先被语法检查或测试拦住」经评审实测不成立——71 个非 Markdown 受跟踪文件里有 12 个注入冲突块后套件照样全绿,包括 `hooks/hooks.json` 与 `.github/workflows/test.yml`;范围不变,扩大覆盖面记为后续项);不提供白名单或豁免注释——需要展示标记的文档把标记写在行中(行首才算);不改既有门面守卫 `tests/docs-alignment.test.mjs`;不改 `AGENTS.md`(它的「测试约定」不逐文件列举)。
 
 ## 约定
 
