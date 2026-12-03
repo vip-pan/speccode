@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 1fe6795b-pr-stage-fix-path | — | — | planned | finishing-feature 的「PR 阶段的修正」:skill 新节 + 模板指针 + 规格 delta + DESIGN 双语 + 守卫 |
+| 1fe6795b-pr-stage-fix-path | worktree/1fe6795b-pr-stage-fix-path | — | in_progress | finishing-feature 的「PR 阶段的修正」:skill 新节 + 模板指针 + 规格 delta + DESIGN 双语 + 守卫 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
