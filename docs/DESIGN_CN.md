@@ -192,7 +192,7 @@ config 的 `hooks` 字段把固定的生命周期事件映射到 shell 命令,�
 | `onSynced` | syncing |
 | `onArchived` | archiving |
 
-**payload**:hook 命令从 **stdin 读单行 JSON**,字段为 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command`,以及按可得性附加的 `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result`(`pr_number` 只随 PR 出现——finishing-feature)。
+**payload**:hook 命令从 **stdin 读单行 JSON**,字段为 `event`、`timestamp`(ISO 8601 UTC)、`repo_root`、`cwd`、`command`,以及按可得性附加的 `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result`(`pr_number` 只随 PR 出现——finishing-feature)。stdin 通常是普通文件(只有在建不出私有目录时才是流),hook 不要按它的类型做分支判断(`[ -S /dev/stdin ]`、`[ -s /dev/stdin ]`);读到 EOF 的用法不变。
 
 **失败语义:只警告(warn-only)**。每个 hook 超时 30 秒;hook 缺失、超时、非零退出或抛错,`run-hook` 都恒为 exit 0,错误折叠进返回 JSON 的 `hook` 字段——**hook 永远不能打断主命令**。没有引擎时,hooks 静默跳过。
 
