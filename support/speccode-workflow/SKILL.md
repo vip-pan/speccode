@@ -24,6 +24,7 @@ description: 本仓库(speccode 插件)自身的开发工作流与发布纪律�
 
 - 所有需求同一形态:feature worktree 只放清单,子变更分支放实现;没有注册表,身份与进度从分支名、清单、`Speccode-Sub` trailer 与 `git worktree list` 推导。
 - 「单 PR 直通 trunk」是 finishing-feature 的行为(所有 feature);finishing-worktree 只做本地 squash,不发 PR。
+- 清单归档之后、PR 合并之前的小修正(CI 变红、评审意见、与 trunk 冲突)按 `finishing-feature`「PR 阶段的修正」处理:直接追加提交到 feature 分支,改动了已交付内容就记入归档清单的「变更记录」(只同步 trunk 不记),不另开子变更;超出界限(新增行为、扩大范围)就停下问用户,由用户选择先合并再另开 feature,或手工撤销归档后走新的子变更。
 - 规格主档在 `speccode/spec/`,归档在 `speccode/archive/`。
 - 脑暴文档由 brainstorming 原生落到 `speccode/changes/<slug>/brainstorm/`,落盘即提交。
 

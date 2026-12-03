@@ -47,7 +47,7 @@ speccode 内置完整的 SDD 方法论(探索 → 文档 → 计划 → 子代�
 | `/speccode:creating-worktree` | 新增子变更:从 feature 分支切出 `worktree/<编号>-<标题>`,把清单行翻为 `in_progress`,项目 setup 与基线测试 | 在 feature worktree 内 |
 | `/speccode:testing` | 可选:把 feature 分支与所选在飞子变更真实合并(绝不 squash)进检出在 `<worktree_dir>/test/` 的一次性 `test/<default-branch>`,运行记录下来的测试来源;`--ask`、`--clean` | 子变更 worktree、feature worktree,或选一个 feature |
 | `/speccode:finishing-worktree` | 确认门禁与测试门禁,然后带 `Speccode-Sub` trailer 本地 squash 到 feature 分支,复测,清单行 → `done`,清理;无状态 `--resume`;丢弃需逐字输入 `discard` | 在子变更 worktree 内 |
-| `/speccode:finishing-feature` | 每个 feature 的终局:门禁(每行 `done`/`cancelled`,每个 `done` 行各有 trailer;无待确认记录)→ 归档清单 → 单 PR 到 trunk(阻塞到合并)→ 清理;无状态 `--resume` | 在 feature worktree 内 |
+| `/speccode:finishing-feature` | 每个 feature 的终局:门禁(每行 `done`/`cancelled`,每个 `done` 行各有 trailer;无待确认记录)→ 归档清单 → 单 PR 到 trunk(阻塞到合并)→ 清理;无状态 `--resume`;归档后的小修正直接追加提交到 feature 分支(§8) | 在 feature worktree 内 |
 | `/speccode:status` | 只读、按位置自适应的报告(子变更内 / feature 内 / trunk 总览),派生自 git 与清单,末尾一行 config 摘要;有无引擎输出相同 | 任意位置 |
 | `/speccode:reset` | 重置环境:`worktree_dir` 下有 worktree 时拒绝(测试 worktree 除外);逐字段询问是否清空 config;备份;移除这些 worktree;询问是否清理遗留目录与工件目录 | 无在飞 worktree |
 
@@ -125,7 +125,7 @@ origin/<trunk>               (整个需求一次 PR 落地;feature 分支留作�
 10. `/speccode:archiving` —— 归档 changes/<slug>/。
 11. (可选)`/speccode:testing` —— 把 feature 分支与所选在飞子变更真实合并进一次性测试分支,在那里运行记录下来的测试来源。
 12. `/speccode:finishing-worktree` —— 确认门禁(没有带本子变更标签的待确认记录)、测试门禁、带 `Speccode-Sub` trailer 本地 squash 到 feature 分支、复测、清单行 → `done`、清理子变更 worktree。
-13. `/speccode:finishing-feature` —— 所有行都 `done` 或 `cancelled`(每个 `done` 行各有 trailer)且无待确认记录后:把清单归档到 `speccode/archive/<日期>-<slug>-feature/`,从 feature 分支开唯一的 PR → trunk(阻塞到合并),清理 feature worktree。主仓检出全程停在 trunk。
+13. `/speccode:finishing-feature` —— 所有行都 `done` 或 `cancelled`(每个 `done` 行各有 trailer)且无待确认记录后:把清单归档到 `speccode/archive/<日期>-<slug>-feature/`,从 feature 分支开唯一的 PR → trunk(阻塞到合并),清理 feature worktree。归档与合并之间的小修正直接追加提交到 feature 分支(§8)。主仓检出全程停在 trunk。
 
 ## 5. 文档目录
 
@@ -223,6 +223,7 @@ speccode 不保存状态文件;会话记忆已退役。命令需要的关于需�
 - **落地 = 一个 trailer**:`finishing-worktree` 把子变更 squash 到 feature 分支,提交带 trailer `Speccode-Sub: <子变更分支>`;「已落地」只认这个 trailer(`git log --grep='^Speccode-Sub: <分支>$'`,行首行尾锚定),从不看祖先关系(squash 会丢掉它)。清单行是它的派生视图;不一致时报告,绝不自动修复。
 - **`status` 只读派生一切**:在子变更内报告该子变更的阶段;在 feature 内报告行进度、清单与 trailer 的一致性、待确认记录、子变更 worktree 与测试分支;在 trunk 上列在飞的 feature(带清单、且名字不出现在任何清单分支列里的分支——单子变更沿用 feature 标题,因此带着一份清单副本),并单独标出不属于任何 feature 的 `worktree_dir` 下 worktree。
 - **无状态续跑**:`finishing-worktree --resume` 与 `finishing-feature --resume` 每次都从 trailer、清单行与 PR 状态重新推导进度;不存在挂起操作字段。
+- **归档后的修正(PR 阶段)**:归档与合并之间的小修正——已落地子变更交付的内容自身的缺陷(测试竞态、断言写错、笔误),或只是与 trunk 同步——直接作为追加提交落到 feature 分支:不改写历史、不带 `Speccode-Sub` trailer、同步 trunk 用合并而不是 rebase(出现冲突时合并不带路径限定地结束,记录写在它之后的提交里)、只有动了引擎代码、命令正文或行为才需要评审(删除、跳过或放宽测试视同改行为),改动了已交付内容时在同一次提交里向归档清单写一条已确认的变更记录(只同步 trunk 不写)。更大的修正不在那个 PR 里做:命令停下,交给用户选择——先合并再另开 feature,或手工撤销归档后走新的子变更。
 
 ## 9. 代码智能工具
 
