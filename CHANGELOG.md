@@ -1,3 +1,7 @@
+## [Unreleased]
+
+- Fixed: `run-hook` 对不读 stdin 的 hook 不再误报失败——此前载荷经管道写入 hook 进程的 stdin,hook 在写入完成之前退出时写入得到 `spawnSync sh EPIPE`,被折叠成 `hook.ok=false`(GitHub Actions 的 Linux runner 上偶发:main 的 tests 工作流因 `tests/cli.test.mjs` 的 run-hook 用例红过一次);现在载荷放在一个私有目录(0700)里的 0600 文件中作为 hook 的 stdin,hook 结束后删除目录,删除失败也不改写 hook 的判定;目录建不出来或载荷写不进去时退回原来的管道写法,结果带一条 `warning`(`payload not staged (<原因>); piped to the hook`),`ok` 仍由 hook 的退出状态决定。可见变化:hook 看到的 stdin 通常是普通文件而不是流(此前是套接字,行为同管道;退回管道写法时仍是流)——`[ -S /dev/stdin ]` 从真变假,Linux 上 `[ -s /dev/stdin ]` 从假变真;`sh -c <命令>`、工作目录、超时与 warn-only 语义不变。
+
 ## [0.9.0] - 2026-12-03
 
 > EN: the git-native flow — every requirement is a numbered feature branch (`<type>/<id>-<title>`) checked out in its own worktree that holds only a tracked checklist; sub-changes are cut from it as `worktree/<id>-<title>` branches and land by squash with a `Speccode-Sub` trailer, and one PR per feature goes to trunk; the engine is stateless and settles at 11 verbs / 10 MCP tools (contract 4) — state, memory, reconcile and the knowledge set are retired; README and DESIGN rewritten for the stateless engine; BREAKING across the board.

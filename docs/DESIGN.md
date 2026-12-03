@@ -192,7 +192,7 @@ The config's `hooks` field maps fixed lifecycle events to shell commands, trigge
 | `onSynced` | syncing |
 | `onArchived` | archiving |
 
-**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result` when available (`pr_number` only with PRs — finishing-feature).
+**payload**: the hook command reads a single line of JSON from **stdin**, with fields `event`, `timestamp` (ISO 8601 UTC), `repo_root`, `cwd`, `command`, plus `feature_branch` / `worktree_branch` / `pr_number` / `task` / `worktree_branches` / `test_branch` / `source` / `result` when available (`pr_number` only with PRs — finishing-feature). stdin is normally a plain file (a stream again only when no private directory can be created), so a hook must not branch on its kind (`[ -S /dev/stdin ]`, `[ -s /dev/stdin ]`); reading it to EOF behaves as before.
 
 **Failure semantics: warn-only**. Each hook has a 30-second timeout; whether the hook is missing, times out, exits non-zero, or throws, `run-hook` always exits 0, with the error folded into the `hook` field of the returned JSON — **a hook can never interrupt the main command**. Without the engine, hooks are skipped silently.
 
