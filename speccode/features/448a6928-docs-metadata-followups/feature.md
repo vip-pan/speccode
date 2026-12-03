@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 448a6928-docs-metadata-followups | worktree/448a6928-docs-metadata-followups | — | in_progress | 发版后的文档与元数据收尾:「待首次发布」措辞、repository 对象、[0.1.0] 链接、三处守卫、pr_tool 安装校验的规格文字 |
+| 448a6928-docs-metadata-followups | worktree/448a6928-docs-metadata-followups | — | done | 发版后的文档与元数据收尾:「待首次发布」措辞、repository 对象、[0.1.0] 链接、三处守卫、pr_tool 安装校验的规格文字 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
