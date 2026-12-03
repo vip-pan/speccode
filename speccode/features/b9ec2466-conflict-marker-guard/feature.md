@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| b9ec2466-conflict-marker-guard | — | — | planned | 受跟踪 Markdown 的合并冲突标记守卫:识别函数 + 自测 + 临时仓库 + 真实仓库断言 |
+| b9ec2466-conflict-marker-guard | worktree/b9ec2466-conflict-marker-guard | — | in_progress | 受跟踪 Markdown 的合并冲突标记守卫:识别函数 + 自测 + 临时仓库 + 真实仓库断言 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
