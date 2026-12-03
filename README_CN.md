@@ -28,7 +28,7 @@
 
 逐命令细节见[设计文档 §11](./docs/DESIGN_CN.md#完整引擎与-lite-模式)。
 
-**3. 需要编排时再加引擎**(编号 feature worktree、子变更分支、PR 自动化)——双通道可并存:**PATH 通道**(`npm i -g speccode`,供 skills 裸调 `speccode`——npm 包待首次发布;发布前以检出内 `bash scripts/install-shim.sh` 为可用通路)与 **MCP 通道**(按各宿主注册 `npx -y -p speccode speccode-mcp`,把 verb 以 tool 形态提供给宿主原生 agent;各宿主的安装入口、工具映射、MCP 注册与验证状态见 [references/host-mapping/README.md](./references/host-mapping/README.md))。维护者:npm 发布由 tag 触发 CI,需一次性配置仓库 secret `NPM_TOKEN`。
+**3. 需要编排时再加引擎**(编号 feature worktree、子变更分支、PR 自动化)——双通道可并存:**PATH 通道**(`npm i -g speccode`,供 skills 裸调 `speccode`;检出内 `bash scripts/install-shim.sh` 是等价通路)与 **MCP 通道**(按各宿主注册 `npx -y -p speccode speccode-mcp`,把 verb 以 tool 形态提供给宿主原生 agent;各宿主的安装入口、工具映射、MCP 注册与验证状态见 [references/host-mapping/README.md](./references/host-mapping/README.md))。维护者:npm 发布由 tag 触发 CI,需一次性配置仓库 secret `NPM_TOKEN`。
 
 ## 前置依赖
 

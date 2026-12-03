@@ -32,3 +32,12 @@ description: 本仓库(speccode 插件)自身的开发工作流与发布纪律�
 bump 版本(`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json` 三处同步)的提交**必须同步更新** `CHANGELOG.md` 对应版本小节(见 `speccode/spec/plugin-packaging/spec.md`「版本发布纪律」);发版打 `v<version>` tag 并建 GitHub Release(notes 摘自 CHANGELOG);syncing 顺序 = 先 bump+CHANGELOG 再 sync,使「version 与 CHANGELOG 最新小节一致」合并后立即为真。
 
 release bump 类 chore 与其它变更走同一链路(creating-feature → creating-worktree 入口,finishing-worktree → finishing-feature 收尾),其中文档侧走 proposing 轻档(空 delta,design.md/specs/ 可省;空 delta 轻档专属 Tier 1)→ `/speccode:applying` → syncing → archiving,不再零文档直提。
+
+### 发版 chore 的任务清单
+
+release chore 的 `tasks.md` 至少含下面四步(每步都在变更内可勾选;可按当次发版追加):
+
+1. **版本与 CHANGELOG 定稿**:三处版本号(`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json`)与 `CHANGELOG.md` 该版本段(标题带日期后缀 `## [<版本>] - <YYYY-MM-DD>`;英文 highlights 行、分组条目、比较链接)在同一个提交里定稿——门面守卫钉着「每个 manifest 版本在 CHANGELOG 有对应版本段」。
+2. **tag**:PR 合并后,在主干的合并提交上打 `v<version>` tag 并推送——它触发 npm 发布 workflow。
+3. **GitHub Release**:建同名 Release,notes 摘自 `CHANGELOG.md` 该版本段(体例照上一版:`> EN:` highlights 行 + 浓缩分组 + 链接)。
+4. **核实 npm**:`npm view speccode@<version>` 能查到该版本且 `latest` 指向它;发布失败只影响 npm(`gh run rerun <id> --failed` 可重跑),tag 与 Release 不必重做。
