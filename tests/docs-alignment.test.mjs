@@ -187,6 +187,46 @@ test('README installs the lite boundary honestly: a summary table in Install and
   }
 });
 
+// the npm package is published: a sentence that still calls its publish pending tells readers the PATH and MCP
+// channels are unusable. A phrase list, not a judgement — the guard's job is to make the next editor look.
+// support/ stays out on purpose: the release checklist there may legitimately talk about a first publish
+const PENDING_PUBLISH = ['首次发布', '待发布', '尚未发布', '发布后可用', 'first publish', 'not yet published', 'after publish', 'once published'];
+
+test('the README and DESIGN documents and the host-mapping docs no longer call the npm publish pending', () => {
+  const hostMapping = readdirSync(join(ROOT, 'references', 'host-mapping')).filter((f) => f.endsWith('.md')).sort();
+  const files = [['README.md', README.en], ['README_CN.md', README.cn], ['docs/DESIGN.md', DESIGN.en], ['docs/DESIGN_CN.md', DESIGN.cn],
+    ...hostMapping.map((f) => [`references/host-mapping/${f}`, read(`references/host-mapping/${f}`)])];
+  assert.ok(hostMapping.length >= 6, 'the host-mapping overview and the five host docs are covered');
+  for (const [name, text] of files) {
+    text.split('\n').forEach((line, i) => {
+      for (const phrase of PENDING_PUBLISH) {
+        assert.ok(!line.toLowerCase().includes(phrase.toLowerCase()),
+          `${name}:${i + 1} still calls the npm publish pending (${phrase}): ${line.trim().slice(0, 100)}`);
+      }
+    });
+  }
+});
+
+// the comparison table is where a reader scans what speccode is; the facade spec asks it to carry the lite and
+// the MCP capability rows. Located by its header row, so a renamed header fails loudly here
+test('the README comparison table carries the lite and the MCP capability rows in both languages', () => {
+  for (const [lang, md] of Object.entries(README)) {
+    const lines = md.split('\n');
+    const headerAt = lines.findIndex((l) => /^\| (Capability|能力) \| speccode \|/.test(l));
+    assert.ok(headerAt >= 0, `${lang}: the comparison table is located by its header row (| Capability | speccode |)`);
+    const rows = [];
+    for (const l of lines.slice(headerAt + 2)) {
+      if (!l.startsWith('|')) break;
+      rows.push(l);
+    }
+    const capabilities = rows.map((r) => r.split('|')[1]);
+    assert.ok(capabilities.length >= 5, `${lang}: the comparison table has capability rows`);
+    assert.ok(capabilities.some((c) => /lite/i.test(c) && /engine|引擎|文档|document/i.test(c)),
+      `${lang}: a capability row names lite (the row about running without the engine)`);
+    assert.ok(capabilities.some((c) => /MCP server/i.test(c)), `${lang}: a capability row names the MCP server`);
+  }
+});
+
 test('DESIGN documents the lite boundary per command, the anchor rows, risks R1-R15 and the checklist bookkeeping', () => {
   for (const [lang, md] of Object.entries(DESIGN)) {
     const s11 = section(md, lang === 'en' ? '11. Installation & Updates' : '11. 安装与更新');

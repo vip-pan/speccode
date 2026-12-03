@@ -1,3 +1,7 @@
+## [Unreleased]
+
+- Changed: 发版后的文档与元数据收尾——npm 包已发布,门面文档与宿主映射文档里「npm 包待首次发布」的说法(10 个文件 18 行)改为现状,host-mapping 里 npx / npm 形态的标记改为「待验证」;`package.json` 的 `repository` 改为对象形式(`npm publish` 不再为此告警);`[0.1.0]` 的链接引用改指现仓;`tests/docs-alignment.test.mjs` 新增两条守卫(门面文档与 host-mapping 不得再出现「待首次发布」类措辞;README 双语对比表含 lite 与 MCP 能力行);`tests/cli.test.mjs` 对 git 报错文案的断言放宽(`is already checked out at` / `is already used by worktree at` 都接受,对应新旧两版 git);`tests/zcode-adapter.test.mjs` 钉住 `repository` 的对象形式;`pr-tool-integration` 规格「pr_tool 安装校验」的文字对齐 init 现行行为(未安装时询问是否降级,最终值经用户确认后才落盘),行为不变。
+
 ## [0.9.0] - 2026-12-03
 
 > EN: the git-native flow — every requirement is a numbered feature branch (`<type>/<id>-<title>`) checked out in its own worktree that holds only a tracked checklist; sub-changes are cut from it as `worktree/<id>-<title>` branches and land by squash with a `Speccode-Sub` trailer, and one PR per feature goes to trunk; the engine is stateless and settles at 11 verbs / 10 MCP tools (contract 4) — state, memory, reconcile and the knowledge set are retired; README and DESIGN rewritten for the stateless engine; BREAKING across the board.
@@ -347,4 +351,4 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 [0.2.2]: https://github.com/vip-pan/speccode/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/vip-pan/speccode/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/vip-pan/speccode/compare/99797ad...v0.2.0
-[0.1.0]: https://github.com/vip-pan/speccode-development/commit/99797ad
+[0.1.0]: https://github.com/vip-pan/speccode/commit/99797ad
