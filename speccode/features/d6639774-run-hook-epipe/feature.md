@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| d6639774-run-hook-epipe | worktree/d6639774-run-hook-epipe | — | in_progress | 修复 run-hook 对不读 stdin 的 hook 的 EPIPE 误报(lib/hooks.mjs)+ 回归用例 + CHANGELOG |
+| d6639774-run-hook-epipe | worktree/d6639774-run-hook-epipe | — | done | 修复 run-hook 对不读 stdin 的 hook 的 EPIPE 误报(lib/hooks.mjs)+ 回归用例 + CHANGELOG |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
