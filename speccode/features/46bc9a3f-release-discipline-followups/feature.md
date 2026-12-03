@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 46bc9a3f-release-discipline-followups | worktree/46bc9a3f-release-discipline-followups | — | in_progress | 发版 chore 的任务清单模板;门面守卫的零 bump 分支与 bump 衔接检查(判定逻辑可自测);hook-event-integration 正向场景 |
+| 46bc9a3f-release-discipline-followups | worktree/46bc9a3f-release-discipline-followups | — | done | 发版 chore 的任务清单模板;门面守卫的零 bump 分支与 bump 衔接检查(判定逻辑可自测);hook-event-integration 正向场景 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
