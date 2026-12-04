@@ -36,9 +36,9 @@ release bump 类 chore 与其它变更走同一链路(creating-feature → creat
 
 ### 发版 chore 的任务清单
 
-release chore 的 `tasks.md` 至少含下面四步(每步都在变更内可勾选;可按当次发版追加):
+release chore 的 `tasks.md` 至少含下面四步(第 1 步在变更内可勾选;第 2–4 步只能合并后执行,记为不设勾选的「合并后动作」;可按当次发版追加):
 
-1. **版本与 CHANGELOG 定稿**:三处版本号(`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json`)与 `CHANGELOG.md` 该版本段(标题带日期后缀 `## [<版本>] - <YYYY-MM-DD>`;英文 highlights 行、分组条目、比较链接)在同一个提交里定稿——门面守卫钉着「每个 manifest 版本在 CHANGELOG 有对应版本段」。
+1. **版本与 CHANGELOG 定稿**:三处版本号(`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json`)与 `CHANGELOG.md` 该版本段(标题带日期后缀 `## [<版本>] - <YYYY-MM-DD>`,日期取定稿当天——合并或打 tag 若跨到次日,不回改;英文 highlights 行、分组条目、比较链接)在同一个提交里定稿——门面守卫钉着「每个 manifest 版本在 CHANGELOG 有对应版本段」。
 2. **tag**:PR 合并后,在主干的合并提交上打 `v<version>` tag 并推送——它触发 npm 发布 workflow。
 3. **GitHub Release**:建同名 Release,notes 摘自 `CHANGELOG.md` 该版本段(体例照上一版:`> EN:` highlights 行 + 浓缩分组 + 链接)。
 4. **核实 npm**:`npm view speccode@<version>` 能查到该版本且 `latest` 指向它;发布失败只影响 npm(`gh run rerun <id> --failed` 可重跑),tag 与 Release 不必重做。
