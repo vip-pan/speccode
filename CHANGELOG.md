@@ -1,4 +1,6 @@
-## [Unreleased]
+## [0.9.2] - 2026-12-04
+
+> EN: the refused sync pull gets a next step — when `git pull --no-rebase --no-autostash origin <default-branch>` exits non-zero with no `MERGE_HEAD` (a user with `pull.twohead=octopus` hits this whenever trunk and the feature branch touched the same file), the PR-stage fix path of `finishing-feature` no longer reads it as synced: it probes `pull.twohead`, reruns once with the named strategy (`git -c pull.twohead=recursive pull …`, the user's config untouched) under octopus, and otherwise reports the pull's output and `git status --porcelain` and stops; the main spec carries the same clause and scenario; no contract bump (still 4), no BREAKING change.
 
 - Fixed: `finishing-feature`「PR 阶段的修正」第 2 步补上「同步用的 `pull` 以非零退出、而 `MERGE_HEAD` 不在」时的下一步——此前只交代了「`MERGE_HEAD` 还在」一种未完成状态,其余都读作 pull 完成;用户配置了 `pull.twohead=octopus` 时,trunk 与 feature 分支改到同一个文件(改的是不同行、本可干净合并时也一样)会让 `git pull --no-rebase --no-autostash` 直接退出(退出 2,输出 `Merge with strategy octopus failed`),照旧文会被读成「已同步、没有冲突」。现在:非零退出且 `MERGE_HEAD` 不在 = 这次 pull 没有正常结束,MUST NOT 当作已同步继续(检出未必原样,以 `status --porcelain` 为准);`git config --get pull.twohead` 是 `octopus` → 用 `git -c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>` 重跑(不改用户配置);配置不是 `octopus`、或重跑后仍失败(远端连不上、工作区有与 trunk 重叠的未提交改动时也是这样退出)→ 报告最后一次 pull 的输出与 `status --porcelain` 并停下。主规格「finishing-feature 单 PR 流程」同步加一句与一个 scenario;新增真实仓库演练用例(命令从正文取;十二组场景,含检出过程中过滤器失败、autostash 与 `pull.rebase`;第 2 步(到第 3 步之前)整块由钉子逐字重建)。
 
@@ -346,7 +348,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/vip-pan/speccode/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/vip-pan/speccode/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/vip-pan/speccode/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/vip-pan/speccode/compare/v0.7.3...v0.8.0
