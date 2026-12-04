@@ -1,0 +1,33 @@
+# feature/a65a3531-release-0-9-1 — 清单文档
+
+> 本文件是需求的单一事实来源:探索结论、子变更状态与变更记录都在这里,随 feature 分支入库。feature 分支只维护本文件,不做任何实现;实现全部在子变更分支。
+
+## 概要
+
+- **目标**:把 main 上 0.9.0 之后的七项变更(#77–#83)作为 0.9.1 发布:三处版本号、CHANGELOG 的 0.9.1 段与随发版改写的设计文档句子在同一个提交里定稿;合并后在合并提交上打 `v0.9.1` tag(触发 npm 发布)、建 GitHub Release、核实 npm 上线。
+- **动机**:用户决定发版 0.9.1(GitHub 与 npmjs)。`[Unreleased]` 已积累三条 Fixed、三条 Changed、一条 Added;没有契约变更,没有 BREAKING。
+- **范围**:`package.json`、`.claude-plugin/plugin.json`、`.zcode-plugin/plugin.json` 的版本号;`CHANGELOG.md`(`[Unreleased]` 定稿为 `[0.9.1] - 2026-12-04`,英文摘要行,文末链接引用);`docs/DESIGN.md` 与 `docs/DESIGN_CN.md` §11 的契约升级句(最新发布段没有契约 bump,门面守卫要求句子写「未升」)。子变更:`release-0-9-1`(单子变更沿用父标题)。
+- **不做**:打 tag、建 GitHub Release、核实 npm 是合并后在仓库外执行的动作,不属于子变更的实现(记在归档 tasks 的「合并后动作」);不改契约版本;不改门面文档的其它内容。
+
+## 约定
+
+- **写入方式**:本文件只经 feature worktree 修改,提交落在 feature 分支;不在子变更 worktree 里改手里的副本。
+- **已落地的子变更**不能改删,只能新增一个子变更去修正;清单归档后(PR 合并前)的小修正按 `finishing-feature`「PR 阶段的修正」处理。
+- **子变更状态表**由 creating-feature 在创建时预填(`planned` 行,来自探索结论里列出的子变更),再由 creating-worktree 在创建子变更时翻成 `in_progress` 并填上分支名;testing 把合入测试分支的行翻成 `testing`,finishing-worktree 把落地的行翻成 `done`;`cancelled` 只经 feature 分支上的显式编辑(先经 finishing-worktree 的丢弃路径清理其 worktree 与分支,再改行并写一条带该子变更 slug 标签的变更记录条目,同一提交,路径限定),已落地的行不能取消。
+- **测试来源**:(待填写——首次 `/speccode:testing` 时询问:本地运行 / 推送后 CI / 人工测试)
+- **测试命令**:(待填写——首次 `/speccode:testing` 时按标记文件探测并确认)
+- **变更记录**:条目形如 `- [ ] (<子 slug>) <YYYY-MM-DD> <改了什么、为什么、影响谁>`——括号里的 slug 把条目归属到该子变更(`<子 slug>` = 清单「子变更」列的值),无标签 = feature 级;确认改 `- [x]`,驳回改 `- [x]` 并以「已驳回:」开头(条目保留);确认与驳回都只在 feature 分支上改(路径限定提交;驳回要写明后续处理),不在子变更 worktree 里改;状态表的增/改/删与其记录条目在同一个提交里写全;子变更执行中产生的裁决由做出裁决的会话以带标签的条目直接写到 feature 分支(路径限定提交)。子变更落地前,它的待确认条目必须清零(`finishing-worktree`);发 PR 前,全表必须清零(`finishing-feature`)。清单归档后(PR 合并前)的修正条目直接写 `- [x]`、以「PR 阶段的修正:」开头(`finishing-feature`):它表示修正由用户发起,不是逐条确认。
+
+## 子变更状态表
+
+| 子变更 | 分支 | 依赖 | 状态 | 说明 |
+|---|---|---|---|---|
+| a65a3531-release-0-9-1 | worktree/a65a3531-release-0-9-1 | — | done | 发版 0.9.1:三处版本号、CHANGELOG 定稿、设计文档升级句放进同一个提交 |
+
+状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
+
+## 留给 proposing 的细节
+
+## 变更记录
+
+- 2026-12-04 建立需求。

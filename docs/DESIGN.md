@@ -330,7 +330,7 @@ The redesign is breaking; the CHANGELOG entries carry the details:
 - `finishing-worktree` lands locally on the feature branch (no PR); `finishing-feature` opens the single PR to trunk for every feature.
 - `config.language` is retired; `init` no longer asks.
 - The in-repo `speccode/knowledge/` set is inert; move any content you still want into your instruction files or an external memory component.
-- The MCP contract version was raised three times since the previous release (1 → 4): the knowledge, state, memory, and convenience tools answer `unknown tool` now; see the CHANGELOG for the exact lists.
+- The MCP contract version was not raised since the previous release (it stays at 4; the state-less redesign itself raised it from 1): the knowledge, state, memory, and convenience tools stay retired — they answer `unknown tool`; see the CHANGELOG for the exact lists.
 
 ## 12. Philosophy
 
