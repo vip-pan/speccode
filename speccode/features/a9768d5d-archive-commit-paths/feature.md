@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| a9768d5d-archive-commit-paths | worktree/a9768d5d-archive-commit-paths | — | in_progress | finishing-feature「归档清单」的提交步骤:`git add` 只带新路径、提交带新旧两个路径、提交后核对 |
+| a9768d5d-archive-commit-paths | worktree/a9768d5d-archive-commit-paths | — | done | finishing-feature「归档清单」的提交步骤:`git add` 只带新路径、提交带新旧两个路径、提交后核对 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
