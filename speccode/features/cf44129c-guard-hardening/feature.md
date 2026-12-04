@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| cf44129c-guard-hardening | — | — | planned | 守卫加固:「PR 阶段的修正」整节重建钉子、三条真实仓库用例隔离全局 git 配置、四个小项 |
+| cf44129c-guard-hardening | worktree/cf44129c-guard-hardening | — | in_progress | 守卫加固:「PR 阶段的修正」整节重建钉子、三条真实仓库用例隔离全局 git 配置、四个小项 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
