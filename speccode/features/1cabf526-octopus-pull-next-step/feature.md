@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 1cabf526-octopus-pull-next-step | worktree/1cabf526-octopus-pull-next-step | — | in_progress | PR 阶段的修正第 2 步:pull 以非零退出而 `MERGE_HEAD` 不在时的判据,与点名策略的重跑 |
+| 1cabf526-octopus-pull-next-step | worktree/1cabf526-octopus-pull-next-step | — | done | PR 阶段的修正第 2 步:pull 以非零退出而 `MERGE_HEAD` 不在时的判据,与点名策略的重跑 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
