@@ -29,14 +29,21 @@ feature 的终局:归档清单,feature 分支 → trunk 一次 PR,清理 feature
 
 | 观察到 | 含义 | 从哪继续 |
 |---|---|---|
-| 清单目录 `speccode/features/<父 slug>/` 不存在,归档目录(`speccode/archive/` 下以 `-<父 slug>-feature` 结尾)存在,且 PR 已合并(`MERGED`) | 归档已做,PR 已合并,收尾未做——本命令只能在 feature 的检出里运行(「前置」第 2 步),检出与本地分支还在就说明收尾没做完;收尾做完后它们已被删除,无法再对本命令运行 | 跳过门禁、归档与第 1–7 项,直接进「收尾」(从第 0 步 `cd <主仓根>` 开始;`<PR 号>` 按 head 查,取不到则省略) |
-| 归档目录存在,PR 开着 | 归档已做,PR 未合并 | 跳过门禁、归档与第 1–4 项,直接从第 5 项的轮询继续(按 head 查;`<PR 号>` 未知时省略) |
-| 归档目录存在,PR 被关闭或冲突 | PR 不可合并 | 报错退出,提示处理(与 trunk 冲突 → 可要求按「PR 阶段的修正」把 trunk 合进来后重跑;其余 → 处理后重开 PR),MUST NOT 自动再建一个 |
-| 归档目录存在,按 head 查不到 PR(`state` 为 `UNKNOWN` 或 `ok:false`) | 归档已做,PR 未建或查询失败 | 提示用户三选一,MUST NOT 自行假定、MUST NOT 重复建 PR:已合并 → 「收尾」;仍开(给出 PR 号,或修复登录后重查)→ 第 5 项的轮询;尚未建 PR → 回到「单 PR 流程」开头(重新呈现三项菜单,选第 5/6 项才执行第 1–4 项) |
+| 清单目录 `speccode/features/<父 slug>/` 不存在,归档目录(`speccode/archive/` 下以 `-<父 slug>-feature` 结尾)存在,且 PR 已合并(`MERGED`) | 归档已做,PR 已合并,收尾未做——本命令只能在 feature 的检出里运行(「前置」第 2 步),检出与本地分支还在就说明收尾没做完;收尾做完后它们已被删除,无法再对本命令运行 | 先做表下的归档核对,再跳过门禁、归档与第 1–7 项,直接进「收尾」(从第 0 步 `cd <主仓根>` 开始;`<PR 号>` 按 head 查,取不到则省略) |
+| 归档目录存在,PR 开着 | 归档已做,PR 未合并 | 先做表下的归档核对,再跳过门禁、归档与第 1–4 项,直接从第 5 项的轮询继续(按 head 查;`<PR 号>` 未知时省略) |
+| 归档目录存在,PR 被关闭或冲突 | PR 不可合并 | 先做表下的归档核对,再报错退出,提示处理(与 trunk 冲突 → 可要求按「PR 阶段的修正」把 trunk 合进来后重跑;其余 → 处理后重开 PR),MUST NOT 自动再建一个 |
+| 归档目录存在,按 head 查不到 PR(`state` 为 `UNKNOWN` 或 `ok:false`) | 归档已做,PR 未建或查询失败 | 先做表下的归档核对,再提示用户三选一,MUST NOT 自行假定、MUST NOT 重复建 PR:已合并 → 「收尾」;仍开(给出 PR 号,或修复登录后重查)→ 第 5 项的轮询;尚未建 PR → 回到「单 PR 流程」开头(重新呈现三项菜单,选第 5/6 项才执行第 1–4 项) |
 | 清单目录存在(未归档),且按 head 查不到 PR(`UNKNOWN`/`ok:false`)或查到的 PR 已关闭未合并(`CLOSED`) | 尚未归档 | 门禁 → 归档 → 建 PR |
 | 清单目录存在(未归档),按 head 查到 PR 开着或冲突(`OPEN`/`CONFLICTING`) | 清单未归档却有开着的 PR(异常) | 报错:先关闭该 PR 再重跑(归档提交还不在 PR 里),MUST NOT 归档或再建 |
 | 清单目录存在(未归档),按 head 查到 PR 已合并(`MERGED`) | 清单未归档却有已合并的 PR(异常) | 报错并列出该 PR,请用户决定后续(补归档的后续 PR 或手工归档),MUST NOT 自动归档或再建 |
 | 清单目录与归档目录都不存在(清单机制之前创建的旧式集成分支) | 无清单——没有「归档」这一步,进度只看按 head 查到的 PR | (没有归档清单,「PR 阶段的修正」不适用——修正直接提交到该分支,没有记录位置)`MERGED` → 同第 1 行进「收尾」;PR 开着 → 第 5 项的轮询;被关闭或冲突 → 同第 3 行报错退出;其余(未建 PR;查不到 → 同第 4 行的三选一,确认尚未建才走这里)→ 跳过「门禁」→ 跳过归档 → 建 PR |
+
+归档目录存在的各行(清单目录已不存在),继续之前先重跑「归档清单」的后三条核对命令(`<YYYY-MM-DD>` 取归档目录名里的日期,同「PR 阶段的修正」第 1 步):都符合 → 按该行的去向继续;任一条不符 → 先按下面处理,不进菜单、不建 PR。
+
+- PR 已合并 → 归档没有完成而 PR 已经进了 trunk:报告(附三条核对的输出),请用户决定后续(补归档的后续 PR 或手工归档),MUST NOT 自动补救,MUST NOT 进「收尾」。
+- PR 未合并(开着 / 被关闭或冲突 / 查不到)→ 第一或第二条不符 = 上次的归档没有完成(提交命令失败、提交不完整,或崩在两条命令之间):先按那一节的补救处理,再重跑核对。只有第三条不符(新位置在提交里、旧位置不在)= 多半归档早已完成、落下的是之后出现的无关文件,目标目录里原有同名清单时的缺文件残局也是这个样子,两者在核对上分不开:列出落下的路径报告用户,由用户决定,MUST NOT `git add` 它们。补救落下了新提交 → 它们还没推送:PR 开着 → 呈给用户过目后 `git -C <主仓根> push origin <feature 分支>`,再回轮询(用户不要推送 → 停下报告);其余去向(报错退出、三选一)→ 在提示里写明这些提交尚未推送。
+
+清单目录与归档目录同时存在 → 上次的归档停在目标已存在分支的中途(`cp -R` 之后、`git rm` 之前):归档没有完成,按清单目录存在的行处理(回门禁 → 归档清单;那条分支的命令重跑是安全的),不按归档目录存在的行处理。「门禁」的护栏若因归档目录下上次拷贝留下的未跟踪文件停下 → 报告用户,由用户处理,MUST NOT 自行删除或提交它们。
 
 ## 门禁(清单为准)
 
@@ -48,12 +55,17 @@ feature 的终局:归档清单,feature 分支 → trunk 一次 PR,清理 feature
 
 ## 归档清单
 
-清单目录不存在(无清单的旧式集成分支)→ 跳过归档;否则 `mkdir -p <feature worktree 根>/speccode/archive`;目标目录 `speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`(`-feature` 后缀避免与子变更归档目录撞名;**绝不叠加第二个日期**)。目标已存在 → `cp -R <feature worktree 根>/speccode/features/<父 slug>/. <feature worktree 根>/speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/`,再 `git -C <feature worktree 根> rm -r -q speccode/features/<父 slug>`,不报错;否则 `git -C <feature worktree 根> mv speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`。提交(带路径限定):
+清单目录不存在(无清单的旧式集成分支)→ 跳过归档;否则 `mkdir -p <feature worktree 根>/speccode/archive`;目标目录 `speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`(`-feature` 后缀避免与子变更归档目录撞名;**绝不叠加第二个日期**)。目标已存在 → `cp -R <feature worktree 根>/speccode/features/<父 slug>/. <feature worktree 根>/speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/`,再 `git -C <feature worktree 根> rm -r -q speccode/features/<父 slug>`,不报错;否则 `git -C <feature worktree 根> mv speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`。提交(带路径限定),再核对:
 
 ```bash
-git -C <feature worktree 根> add speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature
+git -C <feature worktree 根> add speccode/archive/<YYYY-MM-DD>-<父 slug>-feature
 git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 slug>" -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature
+git -C <feature worktree 根> ls-tree HEAD speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/feature.md
+git -C <feature worktree 根> ls-tree HEAD speccode/features/<父 slug>
+git -C <feature worktree 根> status --porcelain --untracked-files=all -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature
 ```
+
+`git add` 只带新路径:旧路径的删除已由 `git mv` / `git rm` 暂存,再 `git add` 它会 fatal(`pathspec … did not match any files`);目标已存在时,`cp -R` 拷进来的新文件只靠这一步暂存。提交 MUST 带上新旧两个路径:少了旧路径,旧位置的清单仍留在提交里;少了新路径,新位置的清单不进提交。后三条命令是核对,依次 MUST:有输出(`feature.md` 在提交里的新位置——存在性核对,不是内容核对)、没有输出(旧位置不在提交里)、没有输出(两个路径下没有落下的改动;`--untracked-files=all` 不让用户的 `status.showUntrackedFiles` 配置把 `??` 报警关掉)。任一条不符 = 归档没有完成,不继续建 PR:先重跑 `git add`,再看 `ls-tree HEAD speccode/features/<父 slug>` 的输出——仍有输出(旧位置还在提交里:提交命令没有成功,或只提交了新路径)→ 重跑 `commit`(两个路径都带),没有输出(新位置的文件没进提交;此时再带旧路径会被 git 拒绝)→ 同一条 `commit` 只带新路径;然后重跑后三条核对,仍不符合 → 停下报告用户。补救一律是新提交,MUST NOT `commit --amend`——提交命令失败时 HEAD 还是上一个提交(旧式集成分支上那是用户自己的提交,可能已经推送),续跑时归档提交可能已经推送。
 
 ## 单 PR 流程(feature → trunk)——菜单恰好三项
 
@@ -93,7 +105,7 @@ MUST NOT 借修正扩大范围。
 
 ### 步骤
 
-1. **前提**:本节在「前置」之后运行(`<主仓根>`、`<feature 分支>`、`<父 slug>`、`<default-branch>` 已绑定)。`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`;归档目录 `speccode/archive/<归档日期>-<父 slug>-feature/` 存在(`<归档日期>` = 归档目录名里的日期,即归档那天,按「以 `-<父 slug>-feature` 结尾」找到它,不预设是哪一天)。按 head 查 PR(`speccode query-pr --cwd . --number <feature 分支>`):`MERGED` → 不进入本节(已交付以 trunk 为准,修正另开 feature),按「推导进度」表继续;开着 / 冲突 / 已关闭 → 进入;查不到 → 同「推导进度」表第 4 行问用户,不自行假定——已合并 → 不进入本节;仍开(用户给出 PR 号 → `<PR 号>` 取它)或尚未建 PR → 进入(后者第 7 步不推送)。`<PR 号>` 取号同「收尾」第 1 步(`gh pr list --head <feature 分支> --state all` / `glab mr list --source-branch <feature 分支> --all`),取不到则省略。动手前记下 `<BASE>`(评审与放弃时的起点):`git -C <feature worktree 根> rev-parse HEAD`。检出有未提交改动 → 报告并停止:编号 feature 查整个 worktree(`git -C <feature worktree 根> status --porcelain` 非空);旧式集成分支查归档目录(`git -C <主仓根> status --porcelain -- speccode/archive/<归档日期>-<父 slug>-feature` 非空——归档之后清单不在 `speccode/features/` 下,「门禁」一节的护栏对它是空检查)。
+1. **前提**:本节在「前置」之后运行(`<主仓根>`、`<feature 分支>`、`<父 slug>`、`<default-branch>` 已绑定)。`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`;归档目录 `speccode/archive/<归档日期>-<父 slug>-feature/` 存在(`<归档日期>` = 归档目录名里的日期,即归档那天,按「以 `-<父 slug>-feature` 结尾」找到它,不预设是哪一天),并重跑「归档清单」的后三条核对命令(`<YYYY-MM-DD>` 即 `<归档日期>`):任一条不符 → 归档没有完成,报告并停止,MUST NOT 在没完成的归档上做修正。按 head 查 PR(`speccode query-pr --cwd . --number <feature 分支>`):`MERGED` → 不进入本节(已交付以 trunk 为准,修正另开 feature),按「推导进度」表继续;开着 / 冲突 / 已关闭 → 进入;查不到 → 同「推导进度」表第 4 行问用户,不自行假定——已合并 → 不进入本节;仍开(用户给出 PR 号 → `<PR 号>` 取它)或尚未建 PR → 进入(后者第 7 步不推送)。`<PR 号>` 取号同「收尾」第 1 步(`gh pr list --head <feature 分支> --state all` / `glab mr list --source-branch <feature 分支> --all`),取不到则省略。动手前记下 `<BASE>`(评审与放弃时的起点):`git -C <feature worktree 根> rev-parse HEAD`。检出有未提交改动 → 报告并停止:编号 feature 查整个 worktree(`git -C <feature worktree 根> status --porcelain` 非空);旧式集成分支查归档目录(`git -C <主仓根> status --porcelain -- speccode/archive/<归档日期>-<父 slug>-feature` 非空——归档之后清单不在 `speccode/features/` 下,「门禁」一节的护栏对它是空检查)。
 2. **修正**:在 feature worktree 里改。与 trunk 同步时做合并:`git -C <feature worktree 根> pull --no-rebase --no-autostash origin <default-branch>`(显式 `--no-autostash`:用户配置了 autostash 时,合并会先把未提交的改动挪走,与合并重叠时留下带冲突标记的文件和一条 stash)。`pull` 之后 `MERGE_HEAD` 还在(出现了冲突,或合并是用 `--no-commit` 做的、停在提交之前)时合并没有结束,git 在合并期间拒绝一切路径限定提交。合并停下时先取三份清单(之后的 `git add` 会改掉第三份、清空第二份):A = `git -C <feature worktree 根> diff --name-only --no-renames HEAD AUTO_MERGE`(命令失败 = 读不到)、U = `git -C <feature worktree 根> diff --name-only --diff-filter=U`(未合并的路径)、I = `git -C <feature worktree 根> diff --cached --name-only --no-renames`(索引此刻与 HEAD 不同的路径)。A 读得到、且 A 加 U 与 I 一致 → 合并结果 = A 加 U:`AUTO_MERGE` 由 ort 策略(默认)在合并停下时写下(合并写进工作区的内容对应的树),trunk 带进来的改动、重命名与目录搬动、带冲突标记的文件都在 A 里,之后的 `git add` 不改变它,合并结束或 abort 之后它才消失;`--no-renames` 让改名的旧、新路径都列出(不带它时配对成功的改名只列新路径,修正再动那个文件、配对断开后旧路径会像「多出来」的一样);U 补的是树里留着 feature 版本的冲突文件——trunk 删除、feature 修改的 modify/delete,二进制文件的 add/add——它们与 HEAD 相同,不在 A 里。A 读不到(用户配置了非 ort 的合并策略),或与 I 不一致(`AUTO_MERGE` 是此前一次被拒的合并留下的——ort 的下一次冲突合并会重写它,非 ort 的不会)→ 合并结果 = I,即合并停下那一刻记下的那一份。U 没来得及取的:`$(git -C <feature worktree 根> rev-parse --path-format=absolute --git-path MERGE_MSG)` 末尾 `# Conflicts:` 下的注释行列着冲突文件,解决之后仍在。三点 diff(`HEAD...MERGE_HEAD`)不能当合并结果用:trunk 重命名文件时它漏掉旧路径。冲突在本 worktree 里解决,`CHANGELOG.md` 的 `[Unreleased]` 条目冲突时双方条目都保留。解决冲突只 `git add` 要保留的冲突文件与修正涉及的路径(解决冲突时有意新增的路径也算修正涉及的路径)(MUST NOT `add -A` / `add .` / `add -u` / 按目录批量 add——合并进行中加进索引的无关文件会原样进合并提交)。提交前取 `git -C <feature worktree 根> diff --cached --name-only --no-renames` 与合并结果比对:多出来的只应是修正涉及的路径,少了的只应是解决冲突时有意处理的路径(删掉,或内容变得与 HEAD 相同);多出来的其余路径都是无关文件 → 先 `git -C <feature worktree 根> restore --staged -- <那些路径>` 把它们移出索引(改动留在工作区)再提交;少了的出现其余路径 = 有合并结果被移出了索引 → 停下,把它放回索引(工作区里还是合并内容的 `git add -- <路径>`,合并删掉的文件 `git rm --cached -- <路径>`)后重新比对;MUST NOT 对合并结果里的路径 `restore --staged`(那会在合并提交里悄悄退回 trunk 的改动),MUST NOT 用 `merge --abort` 清索引——它丢弃合并期间加进索引的一切(新加的文件被删、改动被还原)。I 没来得及取的(已经 `git add` 过了):以 `git -C <feature worktree 根> diff --name-only --no-renames HEAD...MERGE_HEAD` 加冲突文件(U 没取到的看 `MERGE_MSG` 末尾 `# Conflicts:` 的注释行)加索引里删除(D)、改名(R)的路径保守近似,拿不准的路径按合并结果处理(不移出),结束合并后用 `git -C <feature worktree 根> show --cc --name-only HEAD` 复核——列表里只应有冲突文件、两侧都改过而自动合并的文件与修正涉及的路径,出现其余路径 = 合并提交卷进了无关文件 → 停下报告用户(合并提交未推送,可按界限段「停下时本次修正已有提交」处置)。然后不带路径限定地结束合并:`git -C <feature worktree 根> commit --no-edit`(MUST NOT 带 `-a`——核对在提交之前,`-a` 会在提交那一刻把工作区的改动卷进来)。合并开着时停下(冲突解决不了 / 超出界限)→ 先按上面的命令核对索引、无关文件同样先移出,再 `git -C <feature worktree 根> merge --abort`,MUST NOT 在 `MERGE_HEAD` 状态下离开;abort 被拒(`Entry … not uptodate`,什么都不改)= 这些文件上还有没 `git add` 的改动:要留的先用下面的命令另存、再 `git restore` 掉,不要的直接 `git restore` 掉,再 abort;abort 会连同解决冲突与修正的已暂存改动一起丢弃(从未 `git add` 的新文件会留在检出里),要留作新子变更起点的,abort 前先另存(新增的文件先 `git add`,否则不进补丁):`git -C <feature worktree 根> diff --binary HEAD -- <修正涉及的路径> > "$(mktemp -d)"/pr-stage-fix.patch`(补丁放在 worktree 之外的一次性目录里,路径告诉用户)。MUST NOT rebase 或以任何方式改写已推送的历史,一律追加提交。
 3. **测试**:全量——测试命令先读归档清单「约定」段里 `/speccode:testing` 确认写回的「测试命令」与「测试来源」,没有再按标记文件探测(探测表见 `/speccode:testing`,与 finishing-worktree 的测试门禁同一张表;均无 → 询问用户或明确跳过)。本机全量失败 → 继续修(测试通过后修正按第 4 步提交),或按界限停下;不推送。与本机平台相关的失败(例如只在 Linux CI 上出现的竞态)本机绿不算数:能在目标平台复现 → 在那里复跑确认;复现不了 → 推送后以 CI 为准,CI 仍红 → 用户再发起,重走本节。
 4. **提交**:不写记录的纯同步第 4 步没有要做的提交(合并提交已在第 2 步结束合并时落地),直接到第 5 步。其余与记录同一次提交——先按第 6 步在归档清单里写好记录,再用第 6 步的提交命令(修正涉及的路径 + 归档清单)提交,MUST NOT 先单独提交修正再补记录;结束合并的提交(`commit --no-edit`,见第 2 步)除外。提交信息写明是 PR 阶段的修正与原因;MUST NOT 带 `Speccode-Sub` trailer——trailer 的含义是「一个子变更经 finishing-worktree 落地」,清单里没有对应的行。
