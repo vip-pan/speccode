@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| ca32d61b-release-discipline-ci | — | — | planned | 发版纪律与 CI:CHANGELOG 三条守卫、checkout / setup-node 升到 @v7、README 措辞、发布纪律文本与日期约定 |
+| ca32d61b-release-discipline-ci | worktree/ca32d61b-release-discipline-ci | — | in_progress | 发版纪律与 CI:CHANGELOG 三条守卫、checkout / setup-node 升到 @v7、README 措辞、发布纪律文本与日期约定 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
