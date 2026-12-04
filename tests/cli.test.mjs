@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { rmSync, mkdirSync, realpathSync, writeFileSync, readFileSync, mkdtempSync, existsSync, readdirSync, symlinkSync } from 'node:fs';
+import { rmSync, mkdirSync, realpathSync, writeFileSync, readFileSync, mkdtempSync, existsSync, readdirSync, symlinkSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -817,6 +817,293 @@ test('finishing-worktree squashes onto the feature branch with a Speccode-Sub tr
   assert.ok(prose.includes('## 清理\n') && prose.includes('## 收尾\n') && !prose.includes('两条路径共用'), 'cleanup and wrap-up are no longer shared between two paths');
 });
 
+test('the archive step of finishing-feature carries the checklist into the commit under both entry states; its three checks tell the incomplete states apart and its remedy never rewrites a commit; its resume rules rest on rehearsed git behaviour (real repositories)', (t) => {
+  // the commands of「归档清单」with the placeholders bound: git add of the new path; the path-limited commit with
+  // both paths; then three checks — feature.md is in the commit at the new location (an existence check: ls-tree
+  // prints something), the old location is not in the commit (ls-tree prints nothing), nothing is left under the
+  // two paths (status prints nothing). What is asserted lives in the commit (HEAD), not only in the working
+  // tree. The remedy is the skill's: rerun the add; the old location still in HEAD → rerun the commit with both
+  // paths, otherwise the same commit with the new path only — never an amend. Every repository is removed when
+  // the test ends, also when an assertion fails.
+  const old = 'speccode/features/x';
+  const arc = 'speccode/archive/2026-11-30-x-feature';
+  const subject = 'docs(speccode): archive feature x';
+  const git = (repo, ...args) => { const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' }); return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+  const tree = (repo, path) => sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD', '--', path).split('\n').filter(Boolean).map((p) => p.slice(path.length + 1)).sort();
+  const checks = (repo) => [sh(repo, 'ls-tree', 'HEAD', `${arc}/feature.md`), sh(repo, 'ls-tree', 'HEAD', old), sh(repo, 'status', '--porcelain', '--untracked-files=all', '--', old, arc).trim()];
+  const passes = (repo) => { const [atNew, atOld, left] = checks(repo); return atNew.includes(`${arc}/feature.md`) && atOld === '' && left === ''; };
+  const commit = (repo, ...paths) => sh(repo, 'commit', '-m', subject, '--', ...paths);
+  const remedy = (repo) => { sh(repo, 'add', arc); if (sh(repo, 'ls-tree', 'HEAD', old) !== '') commit(repo, old, arc); else commit(repo, arc); };
+  const copyInto = (repo) => { const r = spawnSync('cp', ['-R', `${old}/.`, `${arc}/`], { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, `cp -R failed: ${r.stderr}`); };
+  const withChecklist = (text) => {
+    const repo = makeRepo();
+    commitFile(repo, `${old}/feature.md`, text, 'checklist');
+    commitFile(repo, `${old}/notes.md`, 'notes\n', 'notes');
+    mkdirSync(join(repo, 'speccode', 'archive'));
+    return repo;
+  };
+  const withEarlierArchive = (repo) => { commitFile(repo, `${arc}/older.md`, 'an earlier archive\n', 'earlier'); copyInto(repo); sh(repo, 'rm', '-r', '-q', old); };
+  const hooks = (repo) => join(repo, '.git', 'hooks');
+  // core.hooksPath is pinned to this repository's hooks directory, so a global hooksPath cannot switch the
+  // rejecting hook off
+  const rejectCommits = (repo, on) => { sh(repo, 'config', 'core.hooksPath', hooks(repo)); const hook = join(hooks(repo), 'pre-commit'); if (on) writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); else rmSync(hook, { force: true }); };
+  const done = (repo) => rmSync(repo, { recursive: true, force: true });
+  const start = (text) => { const repo = withChecklist(text); t.after(() => done(repo)); return repo; };
+  let repo;
+
+  // 1. the target is absent: git mv; add <new>; commit -- <old> <new>; the three checks pass
+  repo = start('# checklist\n');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  assert.deepEqual(tree(repo, old), [], 'the commit no longer has the old location');
+  assert.deepEqual(tree(repo, arc), ['feature.md', 'notes.md'], 'and has the checklist at the new one');
+  assert.ok(passes(repo), 'the three checks pass');
+
+  // 2. the target exists (an earlier archive lives there): cp -R <old>/. <new>/; rm -r -q; add <new>; commit
+  repo = start('# checklist, second round\n');
+  withEarlierArchive(repo);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  assert.deepEqual(tree(repo, old), []);
+  assert.deepEqual(tree(repo, arc), ['feature.md', 'notes.md', 'older.md'], 'the copied files are in the commit next to the earlier archive');
+  assert.equal(sh(repo, 'show', `HEAD:${arc}/feature.md`).trim(), '# checklist, second round');
+  assert.ok(passes(repo));
+
+  // 3. the same with the add skipped: git does not refuse the commit (the pathspec matches the earlier archive).
+  //    The first check fails — no checklist at the new location — and the third shows ?? there. The remedy's
+  //    branch for that: the old location is gone from HEAD, so the commit is rerun with the new path only; with
+  //    both paths git refuses it (the old path is in neither the index nor HEAD)
+  repo = start('# checklist, third round\n');
+  withEarlierArchive(repo);
+  commit(repo, old, arc);
+  assert.deepEqual(tree(repo, arc), ['older.md'], 'without the add the commit has the deletion but not the copied files');
+  assert.deepEqual(checks(repo).slice(0, 2), ['', '']);
+  assert.match(checks(repo)[2], /^\?\? speccode\/archive\//m, 'and the third check says so');
+  sh(repo, 'add', arc);
+  assert.match(git(repo, 'commit', '-m', subject, '--', old, arc).err, /did not match any file\(s\) known to git/, 'the other branch of the remedy is refused here');
+  remedy(repo);
+  assert.ok(passes(repo), 'the remedy is a new commit with the copied files');
+  assert.deepEqual(tree(repo, arc), ['feature.md', 'notes.md', 'older.md']);
+
+  // 4. the same under status.showUntrackedFiles=no: without the flag the third check would print nothing (the
+  //    missing files are untracked); the skill's command names --untracked-files=all and still reports them
+  repo = start('# checklist, fourth round\n');
+  sh(repo, 'config', 'status.showUntrackedFiles', 'no');
+  withEarlierArchive(repo);
+  commit(repo, old, arc);
+  assert.equal(sh(repo, 'status', '--porcelain', '--', old, arc), '', 'without the flag this state would pass');
+  assert.match(checks(repo)[2], /^\?\? speccode\/archive\//m, 'with the flag it is reported');
+  remedy(repo);
+  assert.ok(passes(repo));
+
+  // 5. a half-rename (git mv, then the commit with the new path only): the second check fails. The remedy's
+  //    branch for that reruns the commit with both paths as a NEW commit — the first one is not rewritten; the
+  //    other branch (the new path only) has nothing to commit and leaves the state wrong
+  repo = start('# checklist, fifth round\n');
+  sh(repo, 'mv', old, arc);
+  commit(repo, arc);
+  const half = sh(repo, 'rev-parse', 'HEAD');
+  assert.deepEqual(tree(repo, old), ['feature.md', 'notes.md'], 'the old location is still in the commit');
+  sh(repo, 'add', arc);
+  assert.notEqual(git(repo, 'commit', '-m', subject, '--', arc).status, 0, 'the other branch of the remedy has nothing to commit');
+  assert.ok(!passes(repo));
+  remedy(repo);
+  assert.ok(passes(repo), 'the remedy is a new commit on top of the half one');
+  assert.equal(sh(repo, 'rev-parse', 'HEAD~1'), half, 'the first commit was not rewritten');
+
+  // 6. the commit never landed (a rejecting pre-commit hook): HEAD is still the previous commit and the move is
+  //    staged. The first check fails, the second still lists the old location. The remedy reruns the commit with
+  //    both paths — nothing is amended, so the previous commit stays as it is (on a legacy integration branch it
+  //    is the user's own commit, possibly pushed)
+  repo = start('# checklist, sixth round\n');
+  const before = sh(repo, 'rev-parse', 'HEAD');
+  rejectCommits(repo, true);
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  assert.notEqual(git(repo, 'commit', '-m', subject, '--', old, arc).status, 0, 'the commit was refused');
+  assert.equal(sh(repo, 'rev-parse', 'HEAD'), before);
+  assert.ok(!passes(repo));
+  rejectCommits(repo, false);
+  remedy(repo);
+  assert.ok(passes(repo), 'the remedy lands the archive as a new commit');
+  assert.equal(sh(repo, 'rev-parse', 'HEAD~1'), before, 'the previous commit was not rewritten');
+  assert.equal(sh(repo, 'log', '-1', '--format=%s'), subject);
+
+  // 7. the target exists and the commit never landed: the copies are staged (the add ran before the refused
+  //    commit); the remedy reruns the commit
+  repo = start('# checklist, seventh round\n');
+  withEarlierArchive(repo);
+  const earlier = sh(repo, 'rev-parse', 'HEAD');
+  rejectCommits(repo, true);
+  sh(repo, 'add', arc);
+  assert.notEqual(git(repo, 'commit', '-m', subject, '--', old, arc).status, 0);
+  assert.ok(!passes(repo));
+  rejectCommits(repo, false);
+  remedy(repo);
+  assert.ok(passes(repo));
+  assert.deepEqual(tree(repo, arc), ['feature.md', 'notes.md', 'older.md']);
+  assert.equal(sh(repo, 'rev-parse', 'HEAD~1'), earlier, 'the earlier commit was not rewritten');
+
+  // 8. a plain mv instead of git mv, the add skipped: the commit is refused (the new path is unknown to git);
+  //    the remedy adds and reruns the commit with both paths
+  repo = start('# checklist, eighth round\n');
+  renameSync(join(repo, old), join(repo, arc));
+  assert.match(git(repo, 'commit', '-m', subject, '--', old, arc).err, /did not match any file\(s\) known to git/);
+  assert.ok(!passes(repo));
+  remedy(repo);
+  assert.ok(passes(repo));
+
+  // 9. git mv into an empty target directory nests the archive (…-feature/x/feature.md): the commit is complete
+  //    as a commit, and only the first check sees it — feature.md is not where it must be. The remedy cannot fix
+  //    this (nothing to commit) and the state stays wrong: "still wrong → stop and report" is the outcome the
+  //    skill names
+  repo = start('# checklist, ninth round\n');
+  mkdirSync(join(repo, arc));
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  assert.equal(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD', '--', arc).trim(), `${arc}/x/feature.md\n${arc}/x/notes.md`, 'the archive nested');
+  assert.deepEqual(tree(repo, old), []);
+  assert.ok(!passes(repo), 'only the first check sees it');
+  sh(repo, 'add', arc);
+  assert.notEqual(git(repo, 'commit', '-m', subject, '--', arc).status, 0, 'nothing to commit: the remedy does not apply');
+  assert.ok(!passes(repo), 'still wrong — stop and report');
+
+  // 10. a legacy integration branch's dirty checkout: an unrelated staged change and a dirty sibling checklist
+  //     reach neither the remedy's commit nor the third check (it names two paths, not speccode/features)
+  repo = start('# checklist, tenth round\n');
+  commitFile(repo, 'speccode/features/y/feature.md', '# sibling\n', 'sibling');
+  sh(repo, 'mv', old, arc);
+  commit(repo, arc);
+  writeFileSync(join(repo, 'other.txt'), 'staged\n');
+  sh(repo, 'add', 'other.txt');
+  writeFileSync(join(repo, 'speccode/features/y/feature.md'), '# sibling, edited\n');
+  const left = checks(repo)[2];
+  assert.match(left, /^D  speccode\/features\/x\//m, 'the third check reports the half-rename');
+  assert.ok(!left.includes('features/y'), 'and not the dirty sibling checklist');
+  remedy(repo);
+  assert.ok(passes(repo));
+  assert.equal(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'other.txt'), '', 'the unrelated staged change stayed out of the commit');
+  assert.equal(sh(repo, 'status', '--porcelain', '--', 'other.txt'), 'A  other.txt', 'and is still staged');
+
+  // 11. the commit with the old path only records the deletion: the first check fails (nothing at the new
+  //     location), the second passes, the third shows the staged additions. The old location is gone from HEAD,
+  //     so the remedy reruns the commit with the new path only
+  repo = start('# checklist, eleventh round\n');
+  sh(repo, 'mv', old, arc);
+  commit(repo, old);
+  assert.deepEqual(tree(repo, arc), []);
+  assert.match(checks(repo)[2], /^A  speccode\/archive\//m, 'the staged additions are what is left');
+  assert.ok(!passes(repo));
+  remedy(repo);
+  assert.ok(passes(repo));
+
+  // 12. a merge is open (a legacy integration branch): git refuses every path-limited commit, so the archive
+  //     commit and the remedy's are both refused and the state stays wrong (→ stop and report). The user's way
+  //     out is clean: ending the merge carries the rename and the three checks pass
+  repo = start('# checklist, twelfth round\n');
+  sh(repo, 'checkout', '-q', '-b', 'integ');
+  commitFile(repo, 'integ.txt', 'integ\n', 'integ');
+  sh(repo, 'checkout', '-q', 'master');
+  commitFile(repo, 'trunk.txt', 'trunk\n', 'trunk');
+  sh(repo, 'checkout', '-q', 'integ');
+  sh(repo, 'merge', '--no-commit', '--no-ff', 'master');
+  assert.ok(existsSync(join(repo, '.git', 'MERGE_HEAD')), 'the merge is open');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  assert.match(git(repo, 'commit', '-m', subject, '--', old, arc).err, /partial commit during a merge/, 'the archive commit is refused');
+  assert.ok(!passes(repo));
+  assert.match(git(repo, 'commit', '-m', subject, '--', old, arc).err, /partial commit during a merge/, 'the remedy cannot land either');
+  sh(repo, 'commit', '--no-edit');
+  assert.ok(passes(repo), 'ending the merge carries the rename');
+
+  // 13. the other way out of 12: a merge abort reverts the move — the old location is back, the new one is gone,
+  //     nothing is left (a rerun then takes the rows of an unarchived checklist)
+  repo = start('# checklist, thirteenth round\n');
+  sh(repo, 'checkout', '-q', '-b', 'integ');
+  commitFile(repo, 'integ.txt', 'integ\n', 'integ');
+  sh(repo, 'checkout', '-q', 'master');
+  commitFile(repo, 'trunk.txt', 'trunk\n', 'trunk');
+  sh(repo, 'checkout', '-q', 'integ');
+  sh(repo, 'merge', '--no-commit', '--no-ff', 'master');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'merge', '--abort');
+  assert.ok(existsSync(join(repo, old, 'feature.md')) && !existsSync(join(repo, arc)) && sh(repo, 'status', '--porcelain').trim() === '', 'the abort reverts the move');
+
+  // 14. the archive is complete and an unrelated untracked file appears under the archive directory afterwards
+  //     (the resume case): only the third check fails. The add would sweep that file into a commit — the reason
+  //     the resume rule reports such paths instead of remedying
+  repo = start('# checklist, fourteenth round\n');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  writeFileSync(join(repo, arc, 'user-scratch.md'), 'scratch\n');
+  const after = checks(repo);
+  assert.ok(after[0].includes(`${arc}/feature.md`) && after[1] === '' && after[2] === `?? ${arc}/user-scratch.md`, 'only the third check fails');
+  sh(repo, 'add', arc);
+  commit(repo, arc);
+  assert.equal(sh(repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD').trim(), `${arc}/user-scratch.md`, 'the remedy as written would commit the unrelated file');
+
+  // 15. the target holds a tracked feature.md from an earlier round and the add was skipped: the path-limited
+  //     commit takes the overwritten feature.md from the working tree, notes.md (never added) is left — this
+  //     incomplete state shows in the third check only as well; the remedy lands notes.md
+  repo = start('# checklist, fifteenth round\n');
+  commitFile(repo, `${arc}/feature.md`, 'stale\n', 'stale');
+  commitFile(repo, `${arc}/older.md`, 'older\n', 'older');
+  copyInto(repo);
+  sh(repo, 'rm', '-r', '-q', old);
+  commit(repo, old, arc);
+  const stale = checks(repo);
+  assert.ok(stale[0] !== '' && stale[1] === '' && stale[2] === `?? ${arc}/notes.md`, 'only the third check fails here too');
+  assert.equal(sh(repo, 'show', `HEAD:${arc}/feature.md`).trim(), '# checklist, fifteenth round', 'the path-limited commit took the overwritten file from the working tree');
+  remedy(repo);
+  assert.ok(passes(repo));
+
+  // 16. the target-exists branch stopped between cp -R and git rm: both directories exist. The remedy as written
+  //     lands a commit that adds without deleting and the state stays wrong (a second run has nothing to commit)
+  //     — which is why the resume rule sends this state back through the archive step, whose target-exists
+  //     branch completes it. The gate guardrail of a numbered feature (the whole worktree) is not clean here;
+  //     the one of a legacy integration branch (the checklist directory) is
+  repo = start('# checklist, sixteenth round\n');
+  mkdirSync(join(repo, arc));
+  copyInto(repo);
+  assert.notEqual(sh(repo, 'status', '--porcelain').trim(), '', 'the gate guardrail of a numbered feature is not clean');
+  assert.equal(sh(repo, 'status', '--porcelain', '--', old).trim(), '', 'the gate guardrail of a legacy integration branch is clean');
+  const sixteenth = sh(repo, 'rev-parse', 'HEAD');
+  remedy(repo);
+  assert.ok(!passes(repo), 'the remedy as written leaves the state wrong');
+  assert.deepEqual(tree(repo, old), ['feature.md', 'notes.md'], 'the old location is still in the commit');
+  assert.notEqual(git(repo, 'commit', '-m', subject, '--', old, arc).status, 0, 'a second remedy has nothing to commit');
+  copyInto(repo);
+  sh(repo, 'rm', '-r', '-q', old);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  assert.ok(passes(repo), 'the archive step completes it (the useless commit stays in history)');
+  assert.equal(sh(repo, 'rev-parse', 'HEAD~2'), sixteenth, 'no earlier commit was rewritten');
+
+  // 17. the date in the commands is the archive directory's own: with another date the first check prints
+  //     nothing and the add fails, although the archive is complete
+  repo = start('# checklist, seventeenth round\n');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  const other = 'speccode/archive/2026-12-04-x-feature';
+  assert.equal(sh(repo, 'ls-tree', 'HEAD', `${other}/feature.md`), '', 'another date: the first check prints nothing');
+  assert.notEqual(git(repo, 'add', other).status, 0, 'and the add fails');
+  assert.ok(passes(repo), "the directory's own date: the three checks pass");
+
+  // 18. git mv into a target that holds a tracked feature.md from an earlier round: the archive nests and all
+  //     three checks pass — the first is an existence check (a known non-coverage, stated in the proposal)
+  repo = start('# checklist, eighteenth round\n');
+  commitFile(repo, `${arc}/feature.md`, 'stale\n', 'stale');
+  sh(repo, 'mv', old, arc);
+  sh(repo, 'add', arc);
+  commit(repo, old, arc);
+  assert.equal(sh(repo, 'show', `HEAD:${arc}/feature.md`).trim(), 'stale', 'the archive nested; feature.md at the expected path is the stale one');
+  assert.ok(passes(repo), 'the three checks do not see it');
+});
+
 test('finishing-feature gates on the checklist plus trailers, archives the checklist, and resumes by head', () => {
   const md = landingSkill('finishing-feature');
   for (const kept of [
@@ -826,11 +1113,70 @@ test('finishing-feature gates on the checklist plus trailers, archives the check
     'speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
     '**绝不叠加第二个日期**',
     'git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 slug>" -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+    'git -C <feature worktree 根> add speccode/archive/<YYYY-MM-DD>-<父 slug>-feature\n',
+    'git -C <feature worktree 根> ls-tree HEAD speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/feature.md\n',
+    'git -C <feature worktree 根> ls-tree HEAD speccode/features/<父 slug>\n',
+    'git -C <feature worktree 根> status --porcelain --untracked-files=all -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature\n',
+    '`git add` 只带新路径:旧路径的删除已由 `git mv` / `git rm` 暂存,再 `git add` 它会 fatal(`pathspec … did not match any files`);目标已存在时,`cp -R` 拷进来的新文件只靠这一步暂存。',
+    '提交 MUST 带上新旧两个路径:少了旧路径,旧位置的清单仍留在提交里;少了新路径,新位置的清单不进提交。',
+    '后三条命令是核对,依次 MUST:有输出(`feature.md` 在提交里的新位置——存在性核对,不是内容核对)、没有输出(旧位置不在提交里)、没有输出(两个路径下没有落下的改动;`--untracked-files=all` 不让用户的 `status.showUntrackedFiles` 配置把 `??` 报警关掉)。',
+    '任一条不符 = 归档没有完成,不继续建 PR:先重跑 `git add`,再看 `ls-tree HEAD speccode/features/<父 slug>` 的输出——仍有输出(旧位置还在提交里:提交命令没有成功,或只提交了新路径)→ 重跑 `commit`(两个路径都带),没有输出(新位置的文件没进提交;此时再带旧路径会被 git 拒绝)→ 同一条 `commit` 只带新路径;然后重跑后三条核对,仍不符合 → 停下报告用户。',
+    '补救一律是新提交,MUST NOT `commit --amend`——提交命令失败时 HEAD 还是上一个提交(旧式集成分支上那是用户自己的提交,可能已经推送),续跑时归档提交可能已经推送。',
+    '否则 `git -C <feature worktree 根> mv speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`。提交(带路径限定),再核对:',
+    '再 `git -C <feature worktree 根> rm -r -q speccode/features/<父 slug>`,不报错',
+    '目标已存在 → `cp -R <feature worktree 根>/speccode/features/<父 slug>/. <feature worktree 根>/speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/`',
+    '归档目录存在的各行(清单目录已不存在),继续之前先重跑「归档清单」的后三条核对命令(`<YYYY-MM-DD>` 取归档目录名里的日期,同「PR 阶段的修正」第 1 步):都符合 → 按该行的去向继续;任一条不符 → 先按下面处理,不进菜单、不建 PR。',
+    '- PR 已合并 → 归档没有完成而 PR 已经进了 trunk:报告(附三条核对的输出),请用户决定后续(补归档的后续 PR 或手工归档),MUST NOT 自动补救,MUST NOT 进「收尾」。',
+    '- PR 未合并(开着 / 被关闭或冲突 / 查不到)→ 第一或第二条不符 = 上次的归档没有完成(提交命令失败、提交不完整,或崩在两条命令之间):先按那一节的补救处理,再重跑核对。',
+    '只有第三条不符(新位置在提交里、旧位置不在)= 多半归档早已完成、落下的是之后出现的无关文件,目标目录里原有同名清单时的缺文件残局也是这个样子,两者在核对上分不开:列出落下的路径报告用户,由用户决定,MUST NOT `git add` 它们。',
+    '补救落下了新提交 → 它们还没推送:PR 开着 → 呈给用户过目后 `git -C <主仓根> push origin <feature 分支>`,再回轮询(用户不要推送 → 停下报告);其余去向(报错退出、三选一)→ 在提示里写明这些提交尚未推送。',
+    '清单目录与归档目录同时存在 → 上次的归档停在目标已存在分支的中途(`cp -R` 之后、`git rm` 之前):归档没有完成,按清单目录存在的行处理(回门禁 → 归档清单;那条分支的命令重跑是安全的),不按归档目录存在的行处理。',
+    '「门禁」的护栏若因归档目录下上次拷贝留下的未跟踪文件停下 → 报告用户,由用户处理,MUST NOT 自行删除或提交它们。',
+    '先做表下的归档核对,再跳过门禁、归档与第 1–7 项,直接进「收尾」',
+    '先做表下的归档核对,再跳过门禁、归档与第 1–4 项,直接从第 5 项的轮询继续',
+    '先做表下的归档核对,再报错退出,提示处理(',
+    '先做表下的归档核对,再提示用户三选一,',
     '无挂起状态字段:',
     "speccode query-pr --cwd . --number <feature 分支>",
     'MUST NOT 创建 `-complete` 分支',
     'HEAD MUST 已在 trunk',
   ]) assert.ok(md.includes(kept), `finishing-feature must say: ${kept}`);
+  // the five commands of the archive block, in their order: add the new path; the path-limited commit with both
+  // paths; then the three checks (the new location, the old location, what is left)
+  const archiveBlock = md.slice(md.indexOf('## 归档清单'), md.indexOf('## 单 PR 流程'));
+  assert.ok(!/\badd\b[^`\n]*speccode\/features/.test(archiveBlock), 'the archive step never adds the old path (after git mv / git rm it is no longer in the index, and git add would fail)');
+  assert.ok(!/\badd\b[^`\n]*\s-(?:A|u|all|update)\b/.test(archiveBlock) && !/\badd \./.test(archiveBlock), 'the archive step adds one path, never everything (-A / -u / .)');
+  const archiveAt = ['add speccode/archive/<YYYY-MM-DD>-<父 slug>-feature', 'commit -m "docs(speccode): archive feature <父 slug>"', 'ls-tree HEAD speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/feature.md', 'ls-tree HEAD speccode/features/<父 slug>', 'status --porcelain --untracked-files=all -- speccode/features/<父 slug>'].map((m) => archiveBlock.indexOf(m));
+  assert.ok(archiveAt.every((i) => i !== -1), 'the archive block names the add, the commit and the three checks');
+  assert.deepEqual(archiveAt, [...archiveAt].sort((a, b) => a - b), 'the archive block adds the new path, commits with both paths, then checks the new location, the old location and what is left');
+  // the code block of the archive step is exactly these five commands, in this order: nothing added, nothing
+  // dropped (a second add line — the old path, -A, a parent directory — never runs)
+  const fenceAt = md.indexOf('```bash', md.indexOf('## 归档清单'));
+  const archiveLines = md.slice(fenceAt + '```bash'.length, md.indexOf('```', fenceAt + 3)).split('\n').slice(1, -1);
+  assert.deepEqual(archiveLines, [
+    'git -C <feature worktree 根> add speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+    'git -C <feature worktree 根> commit -m "docs(speccode): archive feature <父 slug>" -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+    'git -C <feature worktree 根> ls-tree HEAD speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/feature.md',
+    'git -C <feature worktree 根> ls-tree HEAD speccode/features/<父 slug>',
+    'git -C <feature worktree 根> status --porcelain --untracked-files=all -- speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature',
+  ], 'the code block of the archive step is exactly the add, the commit and the three checks, in this order');
+  // the recheck sits after the progress table and before the gates, and the four rows that continue past the
+  // archive point at it; the eight rows keep their order (rows elsewhere and the fix path refer to them by number)
+  const recheckAt = md.indexOf('归档目录存在的各行(清单目录已不存在)');
+  assert.ok(md.indexOf('| 清单目录与归档目录都不存在') < recheckAt && recheckAt < md.indexOf('## 门禁(清单为准)'), 'the recheck sits after the progress table and before the gates');
+  assert.equal(countIn(md, '先做表下的归档核对,再'), 4, 'the four rows that continue past the archive start with the recheck');
+  const tableAt = md.indexOf('| 观察到 |');
+  const tableRows = md.slice(tableAt, md.indexOf('\n\n', tableAt)).split('\n');
+  const rowAt = ['| 清单目录 `speccode/features/<父 slug>/` 不存在,归档目录(', '| 归档目录存在,PR 开着', '| 归档目录存在,PR 被关闭或冲突', '| 归档目录存在,按 head 查不到 PR', '| 清单目录存在(未归档),且按 head 查不到 PR', '| 清单目录存在(未归档),按 head 查到 PR 开着或冲突(', '| 清单目录存在(未归档),按 head 查到 PR 已合并(', '| 清单目录与归档目录都不存在'].map((m) => tableRows.findIndex((row) => row.startsWith(m)));
+  assert.deepEqual(tableRows.length, 10, 'the progress table has a header, a separator and eight rows');
+  assert.deepEqual(rowAt, [2, 3, 4, 5, 6, 7, 8, 9], 'the eight rows keep their order');
+  // three rules contrary to the recheck, appended to it (the second review's own surviving mutants): the date is
+  // never "today", both directories existing never takes the rows of the archive directory, a remedy commit is
+  // never said to need no push
+  const progressSection = md.slice(md.indexOf('## 推导进度'), md.indexOf('## 门禁(清单为准)'));
+  assert.ok(!/取(的是)?(当|今)[天日]/.test(progressSection), 'the date of the recheck is the archive directory\'s, never "today"');
+  assert.ok(!/(?<!不)按归档目录存在的行/.test(progressSection), 'both directories existing never takes the rows of the archive directory');
+  assert.ok(!/不必推送/.test(md), 'a remedy commit is never said to need no push');
   assert.equal(countIn(md, 'git -C <主仓根> worktree remove'), 1, 'the feature worktree removal is anchored at the main repo root');
   // every --grep sits inside one inline code span, and every such command is the anchored form without
   // --fixed-strings (that flag only turns the regex off; the match is still a substring match)
@@ -997,7 +1343,7 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '本节始终在 feature 的检出里运行。',
     '1. **前提**:本节在「前置」之后运行(`<主仓根>`、`<feature 分支>`、`<父 slug>`、`<default-branch>` 已绑定)。',
     '`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`;',
-    '归档目录 `speccode/archive/<归档日期>-<父 slug>-feature/` 存在(`<归档日期>` = 归档目录名里的日期,即归档那天,按「以 `-<父 slug>-feature` 结尾」找到它,不预设是哪一天)。',
+    '归档目录 `speccode/archive/<归档日期>-<父 slug>-feature/` 存在(`<归档日期>` = 归档目录名里的日期,即归档那天,按「以 `-<父 slug>-feature` 结尾」找到它,不预设是哪一天),并重跑「归档清单」的后三条核对命令(`<YYYY-MM-DD>` 即 `<归档日期>`):任一条不符 → 归档没有完成,报告并停止,MUST NOT 在没完成的归档上做修正。',
     '按 head 查 PR(`speccode query-pr --cwd . --number <feature 分支>`):`MERGED` → 不进入本节(已交付以 trunk 为准,修正另开 feature),按「推导进度」表继续;开着 / 冲突 / 已关闭 → 进入;查不到 → 同「推导进度」表第 4 行问用户,不自行假定——已合并 → 不进入本节;仍开(用户给出 PR 号 → `<PR 号>` 取它)或尚未建 PR → 进入(后者第 7 步不推送)。',
     '`<PR 号>` 取号同「收尾」第 1 步(`gh pr list --head <feature 分支> --state all` / `glab mr list --source-branch <feature 分支> --all`),取不到则省略。',
     '动手前记下 `<BASE>`(评审与放弃时的起点):`git -C <feature worktree 根> rev-parse HEAD`。',
@@ -1307,10 +1653,17 @@ test('the finishing-feature gate: every row done or cancelled, every done row wi
   assert.equal(gate(), 'BLOCK: worktree/a1b2c3d4-cart2: trailer without a row; worktree/a1b2c3d4-cart: trailer without a row', 'an empty table does not hide landed sub-changes');
   // the archive move the skill prescribes, with the -feature suffix, commits cleanly (path-limited)
   mkdirSync(join(featureWt, 'speccode', 'archive'), { recursive: true });
+  // the commands the skill prescribes, in its order: git mv; add <new> (the old path is out of the index by now);
+  // the path-limited commit with both paths; then the three checks
   sh(featureWt, 'mv', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`);
+  sh(featureWt, 'add', `speccode/archive/2026-11-30-${slug}-feature`);
   sh(featureWt, 'commit', '-m', `docs(speccode): archive feature ${slug}`, '--', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`);
   assert.ok(existsSync(join(featureWt, 'speccode', 'archive', `2026-11-30-${slug}-feature`, 'feature.md')), 'the checklist is archived under the -feature directory');
   assert.ok(!existsSync(join(featureWt, 'speccode', 'features', slug)), 'the live checklist directory is gone');
+  // then the skill's three checks: the checklist in the commit at the new location, nothing at the old one, nothing left
+  assert.ok(sh(featureWt, 'ls-tree', 'HEAD', `speccode/archive/2026-11-30-${slug}-feature/feature.md`).includes(`speccode/archive/2026-11-30-${slug}-feature/feature.md`), 'the commit has the checklist at the new location');
+  assert.equal(sh(featureWt, 'ls-tree', 'HEAD', '--', `speccode/features/${slug}`), '', 'and nothing at the old one');
+  assert.equal(sh(featureWt, 'status', '--porcelain', '--untracked-files=all', '--', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`), '', 'nothing is left under the two paths');
   sh(repo, 'worktree', 'remove', '--force', subWt); sh(repo, 'worktree', 'remove', '--force', featureWt);
   sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', sub);
   rmSync(repo, { recursive: true, force: true });
