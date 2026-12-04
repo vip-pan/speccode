@@ -1336,6 +1336,24 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '被 git 拒绝(`Entry … not uptodate` / `would be overwritten by merge`,什么都不改)= 工作区里有改动了这些提交也改过的文件的未提交改动——先分清是谁的:本次修正自己的半成品 → 按路径另存之后丢弃,或直接丢弃(另存同第 2 步 abort 前的做法;丢弃:编号 feature 的 worktree 里可以 `git -C <feature worktree 根> restore --staged --worktree .`,旧式集成分支只 `git -C <主仓根> restore --staged --worktree -- <那些路径>`,MUST NOT 不带路径地 restore 整个检出;从未 `git add` 的新文件 restore 碰不到,丢弃时一并删掉或另存),用户的改动 → 停下问用户;处理完重跑 `reset --keep <BASE>`。停下时本次修正的改动还在工作区(未提交)→ 同样问用户留还是丢。',
   ]) says('the boundary', boundary, kept);
 
+  // the fifteen pinned sentences of step 2, in reading order; the step must equal their concatenation (see below)
+  const STEP2_PINS = [
+    '2. **修正**:在 feature worktree 里改。与 trunk 同步时做合并:`git -C <feature worktree 根> pull --no-rebase --no-autostash origin <default-branch>`(显式 `--no-autostash`:用户配置了 autostash 时,合并会先把未提交的改动挪走,与合并重叠时留下带冲突标记的文件和一条 stash)。',
+    '`pull` 以非零退出而 `MERGE_HEAD` 不在(`git -C <feature worktree 根> rev-parse --verify --quiet MERGE_HEAD` 退出码非 0)= 这次 pull 没有正常结束(冲突停下时 `MERGE_HEAD` 在、退出码 1;快进与干净合并退出码 0),MUST NOT 当作已同步继续到第 3 步;检出未必原样(例如检出过程中过滤器(如 LFS)失败时会留下半途的改动,重跑还可能再改),以 `git -C <feature worktree 根> status --porcelain` 为准。',
+    '此时 `git -C <feature worktree 根> config --get pull.twohead` 输出 `octopus` = 用户配置了 octopus 策略:它不做文件级合并,trunk 与本分支改到同一个文件时(改的是不同行、本可干净合并时也一样)`pull` 直接退出(输出形如 `Merge with strategy octopus failed`),不会退回去换策略 → 用点名策略的同一条命令重跑:`git -C <feature worktree 根> -c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`(只对这一条命令生效,MUST NOT 改用户的配置),只重跑这一次;重跑之后按同一套判断继续(退出 0 = 已同步;`MERGE_HEAD` 在 = 合并停下,按下文处理;仍以非零退出而 `MERGE_HEAD` 不在 → 按下句报告并停下)。',
+    '此时配置不是 `octopus`,或重跑后仍以非零退出而 `MERGE_HEAD` 不在 → 原样报告最后一次 `pull` 的输出(重跑过时连同第一次的)与 `git -C <feature worktree 根> status --porcelain`,停下请用户处理(远端连不上、工作区有与 trunk 重叠的未提交改动时,也都是这样退出)。',
+    '`pull` 之后 `MERGE_HEAD` 还在(出现了冲突,或合并是用 `--no-commit` 做的、停在提交之前)时合并没有结束,git 在合并期间拒绝一切路径限定提交。',
+    '合并停下时先取三份清单(之后的 `git add` 会改掉第三份、清空第二份):A = `git -C <feature worktree 根> diff --name-only --no-renames HEAD AUTO_MERGE`(命令失败 = 读不到)、U = `git -C <feature worktree 根> diff --name-only --diff-filter=U`(未合并的路径)、I = `git -C <feature worktree 根> diff --cached --name-only --no-renames`(索引此刻与 HEAD 不同的路径)。',
+    'A 读得到、且 A 加 U 与 I 一致 → 合并结果 = A 加 U:`AUTO_MERGE` 由 ort 策略(默认)在合并停下时写下(合并写进工作区的内容对应的树),trunk 带进来的改动、重命名与目录搬动、带冲突标记的文件都在 A 里,之后的 `git add` 不改变它,合并结束或 abort 之后它才消失;`--no-renames` 让改名的旧、新路径都列出(不带它时配对成功的改名只列新路径,修正再动那个文件、配对断开后旧路径会像「多出来」的一样);U 补的是树里留着 feature 版本的冲突文件——trunk 删除、feature 修改的 modify/delete,二进制文件的 add/add——它们与 HEAD 相同,不在 A 里。A 读不到(用户配置了非 ort 的合并策略),或与 I 不一致(`AUTO_MERGE` 是此前一次被拒的合并留下的——ort 的下一次冲突合并会重写它,非 ort 的不会)→ 合并结果 = I,即合并停下那一刻记下的那一份。U 没来得及取的:`$(git -C <feature worktree 根> rev-parse --path-format=absolute --git-path MERGE_MSG)` 末尾 `# Conflicts:` 下的注释行列着冲突文件,解决之后仍在。三点 diff(`HEAD...MERGE_HEAD`)不能当合并结果用:trunk 重命名文件时它漏掉旧路径。',
+    '冲突在本 worktree 里解决,`CHANGELOG.md` 的 `[Unreleased]` 条目冲突时双方条目都保留。',
+    '解决冲突只 `git add` 要保留的冲突文件与修正涉及的路径(解决冲突时有意新增的路径也算修正涉及的路径)(MUST NOT `add -A` / `add .` / `add -u` / 按目录批量 add——合并进行中加进索引的无关文件会原样进合并提交)。',
+    '提交前取 `git -C <feature worktree 根> diff --cached --name-only --no-renames` 与合并结果比对:多出来的只应是修正涉及的路径,少了的只应是解决冲突时有意处理的路径(删掉,或内容变得与 HEAD 相同);多出来的其余路径都是无关文件 → 先 `git -C <feature worktree 根> restore --staged -- <那些路径>` 把它们移出索引(改动留在工作区)再提交;少了的出现其余路径 = 有合并结果被移出了索引 → 停下,把它放回索引(工作区里还是合并内容的 `git add -- <路径>`,合并删掉的文件 `git rm --cached -- <路径>`)后重新比对;',
+    'MUST NOT 对合并结果里的路径 `restore --staged`(那会在合并提交里悄悄退回 trunk 的改动),MUST NOT 用 `merge --abort` 清索引——它丢弃合并期间加进索引的一切(新加的文件被删、改动被还原)。',
+    'I 没来得及取的(已经 `git add` 过了):以 `git -C <feature worktree 根> diff --name-only --no-renames HEAD...MERGE_HEAD` 加冲突文件(U 没取到的看 `MERGE_MSG` 末尾 `# Conflicts:` 的注释行)加索引里删除(D)、改名(R)的路径保守近似,拿不准的路径按合并结果处理(不移出),结束合并后用 `git -C <feature worktree 根> show --cc --name-only HEAD` 复核——列表里只应有冲突文件、两侧都改过而自动合并的文件与修正涉及的路径,出现其余路径 = 合并提交卷进了无关文件 → 停下报告用户(合并提交未推送,可按界限段「停下时本次修正已有提交」处置)。',
+    '然后不带路径限定地结束合并:`git -C <feature worktree 根> commit --no-edit`(MUST NOT 带 `-a`——核对在提交之前,`-a` 会在提交那一刻把工作区的改动卷进来)。',
+    '合并开着时停下(冲突解决不了 / 超出界限)→ 先按上面的命令核对索引、无关文件同样先移出,再 `git -C <feature worktree 根> merge --abort`,MUST NOT 在 `MERGE_HEAD` 状态下离开;abort 被拒(`Entry … not uptodate`,什么都不改)= 这些文件上还有没 `git add` 的改动:要留的先用下面的命令另存、再 `git restore` 掉,不要的直接 `git restore` 掉,再 abort;abort 会连同解决冲突与修正的已暂存改动一起丢弃(从未 `git add` 的新文件会留在检出里),要留作新子变更起点的,abort 前先另存(新增的文件先 `git add`,否则不进补丁):`git -C <feature worktree 根> diff --binary HEAD -- <修正涉及的路径> > "$(mktemp -d)"/pr-stage-fix.patch`(补丁放在 worktree 之外的一次性目录里,路径告诉用户)。',
+    'MUST NOT rebase 或以任何方式改写已推送的历史,一律追加提交。',
+  ];
   // the seven steps, every load-bearing clause whole
   for (const kept of [
     '清单归档之后、PR 合并之前,CI 变红、评审要求修改或与 trunk 冲突时,按本节处理。',
@@ -1348,18 +1366,7 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '`<PR 号>` 取号同「收尾」第 1 步(`gh pr list --head <feature 分支> --state all` / `glab mr list --source-branch <feature 分支> --all`),取不到则省略。',
     '动手前记下 `<BASE>`(评审与放弃时的起点):`git -C <feature worktree 根> rev-parse HEAD`。',
     '检出有未提交改动 → 报告并停止:编号 feature 查整个 worktree(`git -C <feature worktree 根> status --porcelain` 非空);旧式集成分支查归档目录(`git -C <主仓根> status --porcelain -- speccode/archive/<归档日期>-<父 slug>-feature` 非空——归档之后清单不在 `speccode/features/` 下,「门禁」一节的护栏对它是空检查)。',
-    '2. **修正**:在 feature worktree 里改。与 trunk 同步时做合并:`git -C <feature worktree 根> pull --no-rebase --no-autostash origin <default-branch>`(显式 `--no-autostash`:用户配置了 autostash 时,合并会先把未提交的改动挪走,与合并重叠时留下带冲突标记的文件和一条 stash)。',
-    '`pull` 之后 `MERGE_HEAD` 还在(出现了冲突,或合并是用 `--no-commit` 做的、停在提交之前)时合并没有结束,git 在合并期间拒绝一切路径限定提交。',
-    '合并停下时先取三份清单(之后的 `git add` 会改掉第三份、清空第二份):A = `git -C <feature worktree 根> diff --name-only --no-renames HEAD AUTO_MERGE`(命令失败 = 读不到)、U = `git -C <feature worktree 根> diff --name-only --diff-filter=U`(未合并的路径)、I = `git -C <feature worktree 根> diff --cached --name-only --no-renames`(索引此刻与 HEAD 不同的路径)。',
-    'A 读得到、且 A 加 U 与 I 一致 → 合并结果 = A 加 U:`AUTO_MERGE` 由 ort 策略(默认)在合并停下时写下(合并写进工作区的内容对应的树),trunk 带进来的改动、重命名与目录搬动、带冲突标记的文件都在 A 里,之后的 `git add` 不改变它,合并结束或 abort 之后它才消失;`--no-renames` 让改名的旧、新路径都列出(不带它时配对成功的改名只列新路径,修正再动那个文件、配对断开后旧路径会像「多出来」的一样);U 补的是树里留着 feature 版本的冲突文件——trunk 删除、feature 修改的 modify/delete,二进制文件的 add/add——它们与 HEAD 相同,不在 A 里。A 读不到(用户配置了非 ort 的合并策略),或与 I 不一致(`AUTO_MERGE` 是此前一次被拒的合并留下的——ort 的下一次冲突合并会重写它,非 ort 的不会)→ 合并结果 = I,即合并停下那一刻记下的那一份。U 没来得及取的:`$(git -C <feature worktree 根> rev-parse --path-format=absolute --git-path MERGE_MSG)` 末尾 `# Conflicts:` 下的注释行列着冲突文件,解决之后仍在。三点 diff(`HEAD...MERGE_HEAD`)不能当合并结果用:trunk 重命名文件时它漏掉旧路径。',
-    '冲突在本 worktree 里解决,`CHANGELOG.md` 的 `[Unreleased]` 条目冲突时双方条目都保留。',
-    '解决冲突只 `git add` 要保留的冲突文件与修正涉及的路径(解决冲突时有意新增的路径也算修正涉及的路径)(MUST NOT `add -A` / `add .` / `add -u` / 按目录批量 add——合并进行中加进索引的无关文件会原样进合并提交)。',
-    '提交前取 `git -C <feature worktree 根> diff --cached --name-only --no-renames` 与合并结果比对:多出来的只应是修正涉及的路径,少了的只应是解决冲突时有意处理的路径(删掉,或内容变得与 HEAD 相同);多出来的其余路径都是无关文件 → 先 `git -C <feature worktree 根> restore --staged -- <那些路径>` 把它们移出索引(改动留在工作区)再提交;少了的出现其余路径 = 有合并结果被移出了索引 → 停下,把它放回索引(工作区里还是合并内容的 `git add -- <路径>`,合并删掉的文件 `git rm --cached -- <路径>`)后重新比对;',
-    'MUST NOT 对合并结果里的路径 `restore --staged`(那会在合并提交里悄悄退回 trunk 的改动),MUST NOT 用 `merge --abort` 清索引——它丢弃合并期间加进索引的一切(新加的文件被删、改动被还原)。',
-    'I 没来得及取的(已经 `git add` 过了):以 `git -C <feature worktree 根> diff --name-only --no-renames HEAD...MERGE_HEAD` 加冲突文件(U 没取到的看 `MERGE_MSG` 末尾 `# Conflicts:` 的注释行)加索引里删除(D)、改名(R)的路径保守近似,拿不准的路径按合并结果处理(不移出),结束合并后用 `git -C <feature worktree 根> show --cc --name-only HEAD` 复核——列表里只应有冲突文件、两侧都改过而自动合并的文件与修正涉及的路径,出现其余路径 = 合并提交卷进了无关文件 → 停下报告用户(合并提交未推送,可按界限段「停下时本次修正已有提交」处置)。',
-    '然后不带路径限定地结束合并:`git -C <feature worktree 根> commit --no-edit`(MUST NOT 带 `-a`——核对在提交之前,`-a` 会在提交那一刻把工作区的改动卷进来)。',
-    '合并开着时停下(冲突解决不了 / 超出界限)→ 先按上面的命令核对索引、无关文件同样先移出,再 `git -C <feature worktree 根> merge --abort`,MUST NOT 在 `MERGE_HEAD` 状态下离开;abort 被拒(`Entry … not uptodate`,什么都不改)= 这些文件上还有没 `git add` 的改动:要留的先用下面的命令另存、再 `git restore` 掉,不要的直接 `git restore` 掉,再 abort;abort 会连同解决冲突与修正的已暂存改动一起丢弃(从未 `git add` 的新文件会留在检出里),要留作新子变更起点的,abort 前先另存(新增的文件先 `git add`,否则不进补丁):`git -C <feature worktree 根> diff --binary HEAD -- <修正涉及的路径> > "$(mktemp -d)"/pr-stage-fix.patch`(补丁放在 worktree 之外的一次性目录里,路径告诉用户)。',
-    'MUST NOT rebase 或以任何方式改写已推送的历史,一律追加提交。',
+    ...STEP2_PINS,
     '3. **测试**:全量——',
     '测试命令先读归档清单「约定」段里 `/speccode:testing` 确认写回的「测试命令」与「测试来源」,没有再按标记文件探测(探测表见 `/speccode:testing`,与 finishing-worktree 的测试门禁同一张表;均无 → 询问用户或明确跳过)。',
     '本机全量失败 → 继续修(测试通过后修正按第 4 步提交),或按界限停下;不推送。',
@@ -1398,6 +1405,25 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
   for (const m of marks) assert.equal(step2.split(m).length - 1, 1, `exactly once in step 2: ${m}`);
   assert.deepEqual(at, [...at].sort((a, b) => a - b), 'step 2 defines the merge result before it compares the index, takes unrelated files out before it concludes the merge, and checks again before it aborts');
   assert.ok(!step2.includes('测试失败'), 'test failures come after the merge was concluded, so step 2 never aborts for them');
+  // step 2 is exactly its fifteen pinned sentences, in this order, with nothing added between or after them —
+  // not even a continuation line or a paragraph under the step: everything from the step's first line up to step 3
+  // must equal the concatenation. A sentence that is added, dropped or reworded — a config write in any spelling,
+  // a rebase, a retry loop, "treat it as synced" — turns the suite red. (The first review round found that two
+  // negative assertions let a config write through in another spelling or at the end of the step, and that
+  // whole-sentence pins alone let a contrary sentence stand next to the one it contradicts.)
+  const step2Block = section.slice(section.indexOf('2. **修正**'), section.indexOf('3. **测试**'));
+  assert.equal(step2Block, STEP2_PINS.join('') + '\n', 'step 2 is exactly its pinned sentences, in order, nothing else');
+  // the exits of the sync pull in reading order: the pull command; the refused pull (non-zero exit and no
+  // MERGE_HEAD — not synced: rerun under octopus, otherwise report) with its probe, its config probe, its rerun
+  // and its fallback; only then the stopped merge (MERGE_HEAD still there)
+  const exits = ['(显式 `--no-autostash`', '`pull` 以非零退出而 `MERGE_HEAD` 不在(', 'rev-parse --verify --quiet MERGE_HEAD` 退出码非 0', 'config --get pull.twohead` 输出 `octopus`', '-c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`', 'MUST NOT 改用户的配置', '停下请用户处理(', '`pull` 之后 `MERGE_HEAD` 还在('].map((m) => step2.indexOf(m));
+  assert.ok(exits.every((i) => i !== -1), 'step 2 names the refused pull, its probe, the config probe, the rerun and the fallback, before the stopped merge');
+  assert.deepEqual(exits, [...exits].sort((a, b) => a - b), 'in reading order: the pull, the refused pull (probe, config probe, rerun, fallback), then the stopped merge');
+  // pull.twohead appears in the skill only as the probe (a read) and the one-command override — never a config
+  // write, in step 2 or anywhere else: the other steps are pinned by whole sentences, which let a sentence appended
+  // at the end of a step through, so the key is whitelisted over the whole file
+  const twohead = [...md.matchAll(/pull\.twohead[^`]*`/g)].map((m) => m[0]);
+  assert.deepEqual(twohead, ['pull.twohead`', 'pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`'], 'pull.twohead is read and overridden for one command, never written — anywhere in the skill');
   assert.equal(countIn(section, 'merge --abort'), 2, 'merge --abort is named once as the prohibition against aborting to clean the index and once as the exit for an open merge that cannot be concluded — never as a way out of a test failure elsewhere');
 
   // three prohibitions are written in the section and again in the guardrails: both copies must stay
@@ -1425,12 +1451,26 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
 
   // after syncing, the main specs carry the same rules as the command prose: the sync command, the merge result
   // (the index at the stop, cross-checked against AUTO_MERGE plus the unmerged paths), both exceptions, the abort
-  // remedy, the way back with its refused branch, and every scenario the change added, by title
+  // remedy, the way back with its refused branch, the refused sync pull (its judgement with the one
+  // named-strategy rerun, and the fallback that reports and stops), and every scenario the change
+  // added, by title
   const gwl = readFileSync(join(__dirname, '..', 'speccode/spec/git-workflow-lifecycle/spec.md'), 'utf8');
+  // the clause of the refused sync pull and its scenario: pinned sentence by sentence, and (below) contiguous —
+  // includes-pins alone let a sentence appended to a pinned sentence through
+  const syncPullClause = [
+    '该 `pull` 以非零退出而 `MERGE_HEAD` 不在(这次 pull 没有正常结束;检出未必原样,以 `git status --porcelain` 为准)时命令 MUST NOT 当作已同步继续:`pull.twohead` 配置为 `octopus` 时 MUST 以点名策略的同一条命令重跑(`git -c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`,只重跑这一次,MUST NOT 改用户的配置;octopus 不做文件级合并,trunk 与 feature 分支改到同一个文件时 `pull` 直接退出),重跑后合并停下则按合并停下处理;',
+    '此时配置不是 `octopus`、或重跑后仍以非零退出而 `MERGE_HEAD` 不在时 MUST 原样报告最后一次 `pull` 的输出(重跑过时连同第一次的)与 `git status --porcelain` 并停下,请用户处理,',
+  ];
+  const syncPullScenario = [
+    '#### Scenario: 同步的 pull 没有正常结束',
+    '- **WHEN** 用户要求把 trunk 合进来,而用户配置了 `pull.twohead=octopus`,trunk 与 feature 分支改到了同一个文件,`pull --no-rebase --no-autostash origin <default-branch>` 以非零退出、`MERGE_HEAD` 不在',
+    '- **THEN** 命令 MUST NOT 当作已同步继续,MUST 以 `git -c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>` 重跑一次(不改用户的配置);重跑后合并停下就按「归档后与 trunk 冲突」处理,重跑后仍以非零退出而 `MERGE_HEAD` 不在则 MUST 报告最后一次 pull 的输出并停下,请用户处理',
+  ];
   for (const kept of [
     '清单归档之后、PR 合并之前,命令 SHALL 提供「PR 阶段的修正」路径,由用户发起(CI 变红、评审要求修改、与 trunk 冲突),命令 MUST NOT 自行进入。',
     '任一条不满足 → 命令 MUST 停下并说明超出在哪,请用户决定走哪条出路(先合并再另开 feature,或撤销归档后按正常子变更流程处理',
     '与 trunk 同步 MUST 用合并(`pull --no-rebase --no-autostash origin <default-branch>`,显式 `--no-autostash` 以免用户配置的 autostash 挪走未提交的改动)',
+    ...syncPullClause,
     '合并停下时(`MERGE_HEAD` 还在——出现冲突,或合并是用 `--no-commit` 做的)MUST 不带路径限定地结束合并(git 在合并期间拒绝路径限定提交;MUST NOT 带 `-a`,索引核对在提交之前),',
     '合并结果即合并停下那一刻索引与 HEAD 不同的路径:ort 策略(默认)在合并停下时写下 `AUTO_MERGE`,`git diff --name-only --no-renames HEAD AUTO_MERGE` 列出的路径加上未合并的路径(`git diff --name-only --diff-filter=U`)与那一刻的索引清单(`git diff --cached --name-only --no-renames`)逐项相同(重命名、目录搬动与带冲突标记的文件都在其中;`--no-renames` 让改名的旧、新路径都列出;「trunk 删除、feature 修改」这类冲突的文件与 HEAD 相同、不在 `AUTO_MERGE` 里),两者不一致或 `AUTO_MERGE` 读不到(非 ort 策略,或它是此前一次被拒的合并留下的)时用那一刻取的索引清单',
     '提交前与 `git diff --cached --name-only --no-renames` 比对,多出来的只应是修正涉及的路径(解决冲突时有意新增的路径也算),少了的只应是解决冲突时有意处理的路径,MUST NOT 对合并结果里的路径 `restore --staged`(会悄悄退回 trunk 的改动);',
@@ -1449,7 +1489,12 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '#### Scenario: 放弃未推送的修正',
     '#### Scenario: 合并索引里进了无关文件',
     '#### Scenario: 修正需要评审',
+    ...syncPullScenario,
   ]) says('speccode/spec/git-workflow-lifecycle/spec.md', gwl, kept);
+  // contiguous: nothing between the clause's two sentences and the merge-stopped sentence that follows them, and
+  // the scenario is exactly its title, WHEN and THEN, followed by the next requirement
+  assert.ok(gwl.includes(syncPullClause.join('') + '合并停下时(`MERGE_HEAD` 还在'), 'the clause of the refused sync pull is contiguous with the merge-stopped sentence');
+  assert.ok(gwl.includes(syncPullScenario.join('\n') + '\n\n### Requirement:'), 'the scenario of the refused sync pull is exactly its three lines');
   const fc = readFileSync(join(__dirname, '..', 'speccode/spec/feature-checklist/spec.md'), 'utf8');
   for (const kept of [
     'PR 阶段的修正:<改了什么、为什么、影响谁>(PR #<号>)`——修的是某个子变更交付的内容就带该子变更的标签,否则不带标签(feature 级);PR 号未知时省略括号;',
@@ -1481,6 +1526,228 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
 // squash with a trailer inside the feature worktree, exact trailer detection, the checklist
 // write-back, the "already landed" derivation, the finishing-feature gate and the archive move.
 // They run their own git commands (the anchored forms the skills prescribe) against real repos.
+// The sync pull of「PR 阶段的修正」step 2 has a third exit besides "done" and "MERGE_HEAD still there": a non-zero
+// exit with no MERGE_HEAD — octopus refuses a file-level merge and leaves nothing behind in the sites rehearsed here
+// (with submodule.recurse=true its refused merge resets submodule working trees — a boundary the change's design
+// records, not rehearsed here); a fetch that cannot
+// reach the remote, an uncommitted change on a file trunk also touched, or a filter that fails while the merge
+// result is checked out end the same way (the last one changes the working tree). The commands are taken from the
+// section itself — every backticked git command of the refused-pull sentences, and the sync pull by its lead —
+// with the placeholders bound and run through sh, so the rehearsal executes what the skill says. Every site is
+// removed when the test ends, also when an assertion fails.
+test('the sync pull of the PR-stage fix path: octopus refuses it without leaving a trace and the named-strategy rerun starts the merge; its rules rest on rehearsed git behaviour (real repositories)', async (t) => {
+  const section = landingSkill('finishing-feature').split('## PR 阶段的修正(归档之后、合并之前)')[1].split('## 收尾')[0];
+  const pullLead = section.match(/与 trunk 同步时做合并:`(git -C <feature worktree 根>[^`]+)`/);
+  assert.ok(pullLead, 'the section carries the sync pull after its lead');
+  const PULL = pullLead[1];
+  const refused = section.slice(section.indexOf('`pull` 以非零退出而'), section.indexOf('`pull` 之后 `MERGE_HEAD` 还在('));
+  const commands = [...refused.matchAll(/`(git -C <feature worktree 根>[^`]+)`/g)].map((m) => m[1]);
+  assert.deepEqual(commands, [
+    'git -C <feature worktree 根> rev-parse --verify --quiet MERGE_HEAD',
+    'git -C <feature worktree 根> status --porcelain',
+    'git -C <feature worktree 根> config --get pull.twohead',
+    'git -C <feature worktree 根> -c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>',
+    'git -C <feature worktree 根> status --porcelain',
+  ], 'the commands of the refused pull, as the section lists them');
+  const [PROBE, , CONFIG, RERUN, STATUS] = commands;
+  // every git process of this rehearsal runs with the system and global git config switched off, unless a scenario
+  // brings its own global file: what a scenario is about must not depend on the developer's own pull.twohead,
+  // pull.rebase or init.defaultBranch
+  const NO_GLOBAL = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
+  const GIT_ENV = { ...process.env, ...NO_GLOBAL };
+  // a command of the section with its placeholders bound: exit status and output (stdout and stderr, not trimmed)
+  const text = (repo, cmd, env = {}) => {
+    const bound = cmd.replaceAll('<feature worktree 根>', repo).replaceAll('<default-branch>', 'main');
+    const r = spawnSync('sh', ['-c', bound], { cwd: repo, encoding: 'utf8', env: { ...GIT_ENV, ...env } });
+    return { status: r.status, out: `${r.stdout}${r.stderr}` };
+  };
+  const status = (repo, ...args) => { const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV }); assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`); return r.stdout.trim(); };
+  const raw = (repo, ...args) => spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV }).stdout;
+  const parents = (repo) => status(repo, 'rev-list', '--parents', '-1', 'HEAD').split(' ').length - 1;
+  const head = (repo) => status(repo, 'rev-parse', 'HEAD');
+  // a bare remote, a server clone on main, a working clone made before trunk moved (the remote is initialised with
+  // -b main, so nothing depends on init.defaultBranch); trunk then replaces line 1 of a.txt. With `filter`, a
+  // tracked big.bin goes through a required filter whose smudge command fails (the LFS shape when the objects
+  // cannot be fetched), and trunk changes big.bin as well.
+  const site = (octopus, { filter = false } = {}) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), 'speccode-octopus-')));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const remote = join(root, 'rem.git'), srv = join(root, 'srv'), c = join(root, 'c');
+    status(root, 'init', '-q', '--bare', '-b', 'main', remote);
+    mkdirSync(srv); status(srv, 'init', '-q', '-b', 'main'); status(srv, 'config', 'user.email', 'test@local'); status(srv, 'config', 'user.name', 'test');
+    writeFileSync(join(srv, 'a.txt'), file('line 1', 'line 10')); writeFileSync(join(srv, 'b.txt'), 'base\n'); status(srv, 'add', 'a.txt', 'b.txt'); status(srv, 'commit', '-q', '-m', 'base');
+    if (filter) { writeFileSync(join(srv, 'big.bin'), 'big\n'); writeFileSync(join(srv, '.gitattributes'), '*.bin filter=fls\n'); status(srv, 'add', 'big.bin', '.gitattributes'); status(srv, 'commit', '-q', '-m', 'bin'); }
+    status(srv, 'remote', 'add', 'origin', remote); status(srv, 'push', '-q', 'origin', 'main');
+    status(root, 'clone', '-q', remote, c); status(c, 'config', 'user.email', 'test@local'); status(c, 'config', 'user.name', 'test');
+    if (filter) for (const [k, v] of [['clean', 'cat'], ['smudge', 'false'], ['required', 'true']]) status(c, 'config', `filter.fls.${k}`, v);
+    if (octopus) status(c, 'config', 'pull.twohead', 'octopus');
+    writeFileSync(join(srv, 'a.txt'), file('trunk 1', 'line 10')); if (filter) writeFileSync(join(srv, 'big.bin'), 'big two\n'); status(srv, 'commit', '-q', '-am', 'trunk'); status(srv, 'push', '-q', 'origin', 'main');
+    return { root, c };
+  };
+  // a.txt with ten lines: its first and last lines are given, the eight lines between are "line n"
+  function file(first, last) { return [first, ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `line ${n}`), last].join('\n') + '\n'; }
+  // a feat branch in the working clone whose a.txt has the given first and last lines
+  const feat = (c, first, last) => { status(c, 'fetch', '-q', 'origin'); status(c, 'checkout', '-q', '-b', 'feat'); writeFileSync(join(c, 'a.txt'), file(first, last)); status(c, 'commit', '-q', '-am', 'feat'); };
+  let s, c, r;
+
+  // 1. the same line on both sides (a real conflict): refused, nothing left behind; the rerun stops on the conflict
+  s = site(true); c = s.c; feat(c, 'feat 1', 'line 10');
+  const h1 = head(c);
+  r = text(c, PULL);
+  assert.equal(r.status, 2, 'octopus refuses the file-level merge');
+  assert.equal(text(c, PROBE).status, 1, 'no MERGE_HEAD: the probe exits non-zero');
+  assert.equal(head(c), h1, 'HEAD did not move');
+  assert.equal(raw(c, 'status', '--porcelain'), '', 'nothing changed in the checkout');
+  assert.equal(text(c, STATUS).out, '', 'and the fallback command reports exactly that');
+  assert.equal(text(c, CONFIG).out, 'octopus\n', 'the config probe names the strategy');
+  r = text(c, RERUN);
+  assert.equal(r.status, 1, 'the rerun stops on the conflict');
+  assert.equal(text(c, PROBE).status, 0, 'MERGE_HEAD is there now');
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n');
+  assert.equal(status(c, 'config', '--get', 'pull.twohead'), 'octopus', 'the rerun left the config alone');
+  status(c, 'merge', '--abort');
+
+  // 2. different lines of the same file (a file-level merge that is clean): refused all the same; the rerun merges
+  s = site(true); c = s.c; feat(c, 'line 1', 'feat 10');
+  const h2 = head(c);
+  r = text(c, PULL);
+  assert.equal(r.status, 2, 'refused although the merge would be clean');
+  assert.equal(text(c, PROBE).status, 1);
+  assert.equal(head(c), h2, 'nothing was merged');
+  r = text(c, RERUN);
+  assert.equal(r.status, 0, 'the rerun merges');
+  assert.equal(text(c, PROBE).status, 1, 'no merge left open');
+  assert.equal(parents(c), 2, 'a merge commit');
+  assert.equal(`${status(c, 'show', 'HEAD:a.txt')}\n`, file('trunk 1', 'feat 10'), 'both sides are in the file');
+
+  // 3. the config lives in the global file: the probe reads the effective value; same refusal, same rerun
+  s = site(false); c = s.c;
+  const global = join(s.root, 'global.gitconfig'); writeFileSync(global, '[pull]\n\ttwohead = octopus\n');
+  const env = { GIT_CONFIG_GLOBAL: global };
+  feat(c, 'feat 1', 'line 10');
+  assert.equal(text(c, CONFIG, env).out, 'octopus\n', 'the probe reads the value whichever file it is in');
+  r = text(c, PULL, env);
+  assert.equal(r.status, 2);
+  assert.equal(text(c, PROBE, env).status, 1);
+  r = text(c, RERUN, env);
+  assert.equal(r.status, 1);
+  assert.equal(text(c, PROBE, env).status, 0);
+  status(c, 'merge', '--abort');
+
+  // 4. a linked worktree (the real shape: the feature branch is checked out in a worktree, .git is a file)
+  s = site(false); c = s.c;
+  const w = join(s.root, 'wt'); mkdirSync(w); status(c, 'worktree', 'add', '-q', '-b', 'feat', w);
+  status(c, 'config', 'pull.twohead', 'octopus');
+  writeFileSync(join(w, 'a.txt'), file('feat 1', 'line 10')); status(w, 'commit', '-q', '-am', 'feat');
+  const h4 = head(w);
+  r = text(w, PULL);
+  assert.equal(r.status, 2);
+  assert.equal(text(w, PROBE).status, 1, 'the probe works where .git is a file');
+  assert.equal(head(w), h4);
+  assert.equal(text(w, CONFIG).out, 'octopus\n', 'the probe reads the repository config from inside the worktree');
+  r = text(w, RERUN);
+  assert.equal(r.status, 1);
+  assert.equal(text(w, PROBE).status, 0);
+  assert.equal(raw(w, 'status', '--porcelain'), 'UU a.txt\n');
+  status(w, 'merge', '--abort');
+
+  // 5. no file-level merge needed: octopus merges files only one side changed, and a fast-forward is not refused
+  s = site(true); c = s.c;
+  writeFileSync(join(c, 'f.txt'), 'feat\n'); status(c, 'checkout', '-q', '-b', 'feat'); status(c, 'add', 'f.txt'); status(c, 'commit', '-q', '-m', 'feat');
+  r = text(c, PULL);
+  assert.equal(r.status, 0, 'octopus handles files that only one side changed');
+  assert.equal(parents(c), 2);
+  s = site(true); c = s.c; status(c, 'fetch', '-q', 'origin'); status(c, 'checkout', '-q', '-b', 'feat');
+  r = text(c, PULL);
+  assert.equal(r.status, 0, 'a fast-forward is not refused');
+  assert.equal(head(c), status(c, 'rev-parse', 'origin/main'));
+
+  // 6. the failure is something else — the remote does not answer: the rerun fails the same way; nothing changes
+  s = site(true); c = s.c; feat(c, 'feat 1', 'line 10');
+  status(c, 'remote', 'set-url', 'origin', join(s.root, 'none.git'));
+  const h6 = head(c);
+  r = text(c, PULL);
+  assert.notEqual(r.status, 0);
+  assert.equal(text(c, PROBE).status, 1);
+  r = text(c, RERUN);
+  assert.notEqual(r.status, 0, 'the rerun does not help: the fallback (report and stop) is what applies');
+  assert.equal(text(c, PROBE).status, 1);
+  assert.equal(head(c), h6);
+  assert.equal(raw(c, 'status', '--porcelain'), '');
+  assert.equal(text(c, STATUS).out, '', 'the fallback command reports the untouched checkout');
+
+  // 7. the failure is something else — an uncommitted change on a file trunk also touched: refused, rerun refused
+  s = site(true); c = s.c; status(c, 'fetch', '-q', 'origin'); status(c, 'checkout', '-q', '-b', 'feat'); writeFileSync(join(c, 'a.txt'), 'dirty\n');
+  r = text(c, PULL);
+  assert.notEqual(r.status, 0);
+  assert.equal(text(c, PROBE).status, 1);
+  assert.equal(raw(c, 'status', '--porcelain'), ' M a.txt\n', 'the uncommitted change is still there, unstaged and unmerged');
+  r = text(c, RERUN);
+  assert.notEqual(r.status, 0);
+  assert.equal(text(c, PROBE).status, 1);
+  assert.equal(text(c, STATUS).out, ' M a.txt\n', 'the fallback command reports the uncommitted change, unstaged');
+
+  // 8. without the config the same pull stops on the conflict: the gap exists only under octopus (like every command
+  //    here it runs with the system and global config switched off, so a developer's own pull.twohead cannot blur it)
+  s = site(false); c = s.c; feat(c, 'feat 1', 'line 10');
+  assert.equal(text(c, CONFIG).status, 1, 'the config probe exits non-zero when nothing is configured');
+  r = text(c, PULL);
+  assert.equal(r.status, 1);
+  assert.equal(text(c, PROBE).status, 0);
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n');
+  status(c, 'merge', '--abort');
+
+  // 9. a required filter fails while the merge result is checked out (the LFS shape): the merge is not made, HEAD
+  //    does not move, and the working tree carries a half-made merge — "the checkout may not be as it was"
+  s = site(false, { filter: true }); c = s.c; feat(c, 'line 1', 'feat 10');
+  const h9 = head(c);
+  r = text(c, PULL);
+  assert.notEqual(r.status, 0, 'the checkout of the merge result fails');
+  assert.equal(text(c, PROBE).status, 1);
+  assert.equal(head(c), h9, 'the merge was not committed');
+  assert.equal(parents(c), 1);
+  // what the text claims is that the checkout is not as it was and that status shows it — not the exact shape: Apple
+  // Git 2.50.1 writes a.txt and then dies on big.bin's smudge (` M a.txt` and ` D big.bin`); where the checkout stops
+  // may differ on another git version
+  const half = raw(c, 'status', '--porcelain');
+  assert.notEqual(half, '', 'the working tree carries a half-made merge');
+  assert.equal(text(c, STATUS).out, half, 'the fallback command shows it');
+
+  // 10. merge.autostash=true with an unrelated dirty file: the rerun (it passes --no-autostash) stops on the
+  //     conflict without stashing anything; the dirty file is still there and survives the abort
+  s = site(true); c = s.c; feat(c, 'feat 1', 'line 10'); status(c, 'config', 'merge.autostash', 'true'); writeFileSync(join(c, 'b.txt'), 'dirty\n');
+  r = text(c, PULL);
+  assert.equal(r.status, 2);
+  r = text(c, RERUN);
+  assert.equal(r.status, 1);
+  assert.equal(text(c, PROBE).status, 0);
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n M b.txt\n', 'the conflict, and the dirty file still in place');
+  assert.equal(raw(c, 'stash', 'list'), '', 'nothing was stashed');
+  assert.ok(!existsSync(status(c, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_AUTOSTASH')), 'no autostash');
+  status(c, 'merge', '--abort');
+  assert.equal(`${status(c, 'show', 'HEAD:b.txt')}\n`, 'base\n');
+  assert.equal(readFileSync(join(c, 'b.txt'), 'utf8'), 'dirty\n', 'the dirty file survives the whole detour');
+  // 11. merge.autostash=true, an unrelated dirty file, a real conflict, no octopus: the sync pull itself (it passes
+  //     --no-autostash) stops on the conflict with the dirty file still in place — nothing stashed
+  s = site(false); c = s.c; feat(c, 'feat 1', 'line 10'); status(c, 'config', 'merge.autostash', 'true'); writeFileSync(join(c, 'b.txt'), 'dirty\n');
+  r = text(c, PULL);
+  assert.equal(r.status, 1);
+  assert.equal(text(c, PROBE).status, 0);
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n M b.txt\n', 'the conflict, and the dirty file still in place');
+  assert.equal(raw(c, 'stash', 'list'), '', 'nothing was stashed');
+  assert.ok(!existsSync(status(c, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_AUTOSTASH')), 'no autostash');
+  status(c, 'merge', '--abort');
+  assert.equal(readFileSync(join(c, 'b.txt'), 'utf8'), 'dirty\n', 'the dirty file survives the whole detour');
+  // 12. pull.rebase=true, a real conflict, no octopus: the sync pull (it passes --no-rebase) stops on the merge
+  //     conflict — MERGE_HEAD is there — instead of stopping inside a rebase
+  s = site(false); c = s.c; feat(c, 'feat 1', 'line 10'); status(c, 'config', 'pull.rebase', 'true');
+  r = text(c, PULL);
+  assert.equal(r.status, 1);
+  assert.equal(text(c, PROBE).status, 0, 'a merge is open, not a rebase');
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n');
+  status(c, 'merge', '--abort');
+});
+
 function landingRepo() {
   // main checkout on trunk + a numbered feature worktree with a checklist + a sub-change worktree
   const repo = realpathSync(makeRepo());
