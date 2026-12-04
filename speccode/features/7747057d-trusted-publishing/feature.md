@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 7747057d-trusted-publishing | — | — | planned | npm 发布改 trusted publishing(OIDC):工作流、文档与规格同步,加一条工作流守卫 |
+| 7747057d-trusted-publishing | worktree/7747057d-trusted-publishing | — | in_progress | npm 发布改 trusted publishing(OIDC):工作流、文档与规格同步,加一条工作流守卫 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
