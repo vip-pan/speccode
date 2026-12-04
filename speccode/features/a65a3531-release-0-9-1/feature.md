@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| a65a3531-release-0-9-1 | — | — | planned | 发版 0.9.1:三处版本号、CHANGELOG 定稿、设计文档升级句放进同一个提交 |
+| a65a3531-release-0-9-1 | worktree/a65a3531-release-0-9-1 | — | in_progress | 发版 0.9.1:三处版本号、CHANGELOG 定稿、设计文档升级句放进同一个提交 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
