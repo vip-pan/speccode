@@ -1,3 +1,9 @@
+## [Unreleased]
+
+> EN: npm publishing now authenticates by trusted publishing (OIDC) — the publish job grants `id-token: write` and runs `npm publish --provenance` without any token secret, so the long-lived `NPM_TOKEN` is no longer part of the release path (the package's Trusted Publisher on npmjs.com must name `npm-publish.yml`; a missing or mismatched one fails the publish job only); a guard keeps the workflow token-free; no contract bump (still 4), no BREAKING change.
+
+- Changed: npm 发布改用 trusted publishing(OIDC)——`.github/workflows/npm-publish.yml` 在顶层声明 `permissions`(`id-token: write`、`contents: read`),发布步改为 `npm publish --provenance --access public`,不再带 `NODE_AUTH_TOKEN`。依据:npm 官方文档写明,带 Bypass 2FA 的 granular access token 直接发布新版本的能力将在 2027 年 1 月被移除。合并前提:先在 npmjs.com 上为该包配置 Trusted Publisher(GitHub 用户或组织 `vip-pan`、仓库 `speccode`、工作流文件名 `npm-publish.yml`,并允许直接 `npm publish`),配置后 48 小时内完成一次成功发布;Trusted Publisher 未配置或与本工作流不匹配时只有发布步失败,tag 与 GitHub Release 不受影响(修正配置后 `gh run rerun <id> --failed`)。`tests/zcode-adapter.test.mjs` 新增守卫,钉住发布工作流声明了 `id-token: write` 且不含令牌;`AGENTS.md`、README 双语、DESIGN 双语里把 `NPM_TOKEN` 写成现行事实的句子同步。规格 `plugin-packaging`「版本发布纪律」同步。
+
 ## [0.9.2] - 2026-12-04
 
 > EN: the refused sync pull gets a next step — when `git pull --no-rebase --no-autostash origin <default-branch>` exits non-zero with no `MERGE_HEAD` (a user with `pull.twohead=octopus` hits this whenever trunk and the feature branch touched the same file), the PR-stage fix path of `finishing-feature` no longer reads it as synced: it probes `pull.twohead`, reruns once with the named strategy (`git -c pull.twohead=recursive pull …`, the user's config untouched) under octopus, and otherwise reports the pull's output and `git status --porcelain` and stops; the main spec carries the same clause and scenario; no contract bump (still 4), no BREAKING change.
