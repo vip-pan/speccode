@@ -52,3 +52,17 @@ test('npm metadata shape: bin exposes both engine fronts, files whitelist, zero 
   // npm turns a string repository into this object at publish time and warns: keep the object form
   assert.deepEqual(pkg.repository, { type: 'git', url: 'git+https://github.com/vip-pan/speccode.git' }, 'repository 是对象形式');
 });
+
+test('npm publish workflow authenticates by OIDC only: id-token granted, checkout readable, no token secret', () => {
+  // npm trusted publishing: the job asks GitHub for an OIDC token (id-token: write) and the npm CLI exchanges it for a
+  // short-lived publish token — no long-lived NPM_TOKEN. A permissions block sets every unlisted permission to none,
+  // so checkout needs contents: read. The publish job runs this suite before `npm publish`: a token put back, or the
+  // permission dropped, fails the suite before anything is published.
+  const wf = readFileSync(join(repoRoot, '.github', 'workflows', 'npm-publish.yml'), 'utf8');
+  assert.match(wf, /^permissions:\n  id-token: write\n  contents: read$/m, 'the workflow grants id-token: write and contents: read at the top level');
+  assert.doesNotMatch(wf, /NODE_AUTH_TOKEN|secrets\.NPM_TOKEN/, 'the publish step carries no token');
+  // a job-level permissions block replaces the workflow-level one for that job and could switch id-token off behind a
+  // green guard; the workflow needs no secret at all, so any secret read is a token by another name
+  assert.doesNotMatch(wf, /^[ \t]+permissions:/m, 'no job-level permissions block overrides the workflow-level ones');
+  assert.doesNotMatch(wf, /\$\{\{\s*secrets\./, 'the workflow reads no secret');
+});

@@ -14,7 +14,7 @@ speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` sl
 
 ## 常用命令
 
-Node ≥ 24。根 `package.json` 仅承载 npm 分发元数据(name/version/bin/files 白名单,守卫测试与双 manifest 三方同步版本)——无 dependencies(纯 ESM、零第三方依赖不变,仅 `node:` 内置模块)、无构建步骤;`npm i -g speccode` 是 shim 之外的引擎 PATH 通道(`v*` tag CI 自动 npm publish,凭据 NPM_TOKEN)。
+Node ≥ 24。根 `package.json` 仅承载 npm 分发元数据(name/version/bin/files 白名单,守卫测试与双 manifest 三方同步版本)——无 dependencies(纯 ESM、零第三方依赖不变,仅 `node:` 内置模块)、无构建步骤;`npm i -g speccode` 是 shim 之外的引擎 PATH 通道(`v*` tag CI 自动 npm publish,以 npm trusted publishing(OIDC)认证,不用令牌)。
 
 ```bash
 # 全量测试 —— 必须用 glob 形式
