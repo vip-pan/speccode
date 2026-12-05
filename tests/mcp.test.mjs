@@ -111,15 +111,19 @@ test('tools/call rejects names inherited from Object.prototype with -32602 unkno
 
 // A name that is not a string is no tool either, whatever coercion would do with it. Objects and arrays take
 // their JSON form (String() throws on an object whose toString is not callable), every other type keeps the text
-// String() gives it, and a value JSON cannot represent gets a fixed wording instead of an internal error
+// String() gives it when it has one, and a value that cannot be shown — one JSON cannot represent, or a callable whose
+// toString throws — gets a fixed wording instead of an internal error
 test('tools/call answers -32602 for any name that is not a string, whatever coercion would do with it', () => {
   const s = mk();
   const circular = {}; circular.self = circular;
+  const { proxy: revoked, revoke } = Proxy.revocable(() => {}, {}); revoke();
   for (const [name, shown] of [
     [123, '123'], [true, 'true'], [null, 'null'], [undefined, 'undefined'],
     [Infinity, 'Infinity'], [NaN, 'NaN'], [1n, '1'], [Symbol('desc'), 'Symbol(desc)'],
     [{ toString: 1 }, '{"toString":1}'], [[1, 2], '[1,2]'],
     [circular, '[unserializable name]'], [{ toJSON: () => undefined, toString: 1 }, '[unserializable name]'],
+    // callables are not objects for typeof: their String() sits outside the JSON branch and throws the same way
+    [Object.assign(() => {}, { toString() { throw new Error('x'); } }), '[unserializable name]'], [revoked, '[unserializable name]'],
   ]) {
     const r = s.handleMessage(req(3, 'tools/call', { name, arguments: {} }));
     assert.equal(r.error?.code, -32602, shown);

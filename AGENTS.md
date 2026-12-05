@@ -93,6 +93,7 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 - PR/等待类逻辑(`prtool`)与 hook 执行(`hooks`)通过**依赖注入**(`prtool` 注入 `run`,`hooks` 注入 `spawn`)做单测,不依赖真实 `gh`/`glab`、真实 hook 进程或真实等待。
 - CLI verb 在 `tests/cli.test.mjs` 用 `spawnSync('node', [BIN, ...])` 端到端测(写 verb 用 `input` 传 stdin),`BIN` 已用 `import.meta.url` 定位,与 cwd 无关。
 - 测试中比对 git 解析出的路径时,先用 `realpathSync` 归一:macOS 上 `git rev-parse --show-toplevel` 会把 `/var` 解析为 `/private/var`,而 `os.tmpdir()` 不解析符号链接,两边直接相等断言必挂。
+- 测试里自己起 git 进程时必须关掉系统级与全局配置:把 `tests/helpers/tmprepo.mjs` 导出的 `GIT_ENV`(`GIT_CONFIG_NOSYSTEM=1`、`GIT_CONFIG_GLOBAL=/dev/null`,模块加载时的快照;两个开关需 git ≥ 2.32)作为 `env` 传入;`makeRepo()` / `commitFile()` 与 `sh()` 这类封装已带上。用例断言什么不能取决于开发机自己的 `pull.twohead`、`merge.autostash`、`commit.gpgsign` 等配置——实测全局 `pull.twohead=octopus` 时有三条真实仓库用例变红。`tests/git-env.test.mjs` 用逐行源码扫描钉住这条规则,目前只覆盖 `tests/helpers/` 顶层的 `.mjs` 文件、`tests/cli.test.mjs`、`tests/conflict-markers.test.mjs` 与它自己。扫描按行判断:认得 `spawnSync` / `execFileSync` / `execFile` / `spawn` 起的带引号(可带路径)的 `git`,`execSync` / `exec` 的命令行里出现 `git`,以及 `sh` / `bash` 等带 `-c` 类参数的形态(单引号、双引号、模板字符串都算);一个调用写在一行、一行只起一个进程;`GIT_ENV` 得是那次调用的 `env` 选项(注释或字符串里出现不算);确需读开发机配置的对照进程写进该文件的例外清单并注明原因。其余测试文件里仍有十余处遗留调用未隔离,是已知遗留。
 
 <!-- codemap:start -->
 ## Codemap MCP

@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commitFile, makeRepo } from './helpers/tmprepo.mjs';
+import { commitFile, makeRepo, GIT_ENV } from './helpers/tmprepo.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -22,6 +22,9 @@ const MARKER_LINE = /^(?:<<<<<<<|>>>>>>>)(?=[ \t]|\r?$)/;
 // the 1-based line numbers of the marker lines
 const conflictMarkers = (text) => text.split('\n').flatMap((line, i) => (MARKER_LINE.test(line) ? [i + 1] : []));
 
+// The git processes below that read the repository, its index or a merge run with the system and the global git config
+// switched off (GIT_ENV from the helpers): a developer's own merge or hook settings must not decide what this guard reports.
+//
 // What a commit would carry for a tracked file: the working-tree copy or, when that was deleted without staging
 // the deletion, the copy in the index. A working-tree copy that merely differs from the index is read as the
 // working tree has it, like every other test in this suite. The index copy is read for a path the index listed,
@@ -30,14 +33,14 @@ const conflictMarkers = (text) => text.split('\n').flatMap((line, i) => (MARKER_
 const trackedText = (root, rel) => {
   const file = join(root, rel);
   if (existsSync(file)) return readFileSync(file, 'utf8');
-  const shown = spawnSync('git', ['show', `:${rel}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const shown = spawnSync('git', ['show', `:${rel}`], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: GIT_ENV });
   if (shown.status !== 0) throw new Error(`cannot read the index copy of ${rel}: ${shown.error || shown.stderr.trim()}`);
   return shown.stdout;
 };
 
 // The top level of the repository root sits in, normalised like ROOT is, or null outside every repository.
 const checkoutTop = (root) => {
-  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
+  const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8', env: GIT_ENV });
   return top.status === 0 ? realpathSync(top.stdout.trim()) : null;
 };
 
@@ -50,7 +53,7 @@ const requireCheckout = (root) => {
   const top = checkoutTop(root);
   if (top === null) throw new Error('this guard needs a git checkout: the directory is not inside a repository');
   if (top !== realpathSync(root)) throw new Error('this guard needs a git checkout: the directory is not the top level of a repository');
-  if (execFileSync('git', ['ls-files', '-z', '--', '*.md'], { cwd: root, encoding: 'utf8' }).length === 0) {
+  if (execFileSync('git', ['ls-files', '-z', '--', '*.md'], { cwd: root, encoding: 'utf8', env: GIT_ENV }).length === 0) {
     throw new Error('this guard needs a git checkout with its files staged (git init, then git add -A): the index holds no Markdown file');
   }
 };
@@ -61,7 +64,7 @@ const requireCheckout = (root) => {
 // name outside ASCII, a quote or a backslash comes back escaped).
 const markersUnder = (root) => {
   requireCheckout(root);
-  return [...new Set(execFileSync('git', ['ls-files', '-z', '--', '*.md'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean))]
+  return [...new Set(execFileSync('git', ['ls-files', '-z', '--', '*.md'], { cwd: root, encoding: 'utf8', env: GIT_ENV }).split('\0').filter(Boolean))]
     .flatMap((rel) => conflictMarkers(trackedText(root, rel)).map((line) => `${rel}:${line}`));
 };
 
@@ -145,12 +148,12 @@ test('markersUnder names a path caught in an unresolved merge once, not once per
   const repo = makeRepo();
   t.after(() => rmSync(repo, { recursive: true, force: true }));
   commitFile(repo, 'CHANGELOG.md', '# log\n\n- base\n', 'base');
-  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: repo }).status, 0, `git ${args.join(' ')}`);
+  const git = (...args) => assert.equal(spawnSync('git', args, { cwd: repo, env: GIT_ENV }).status, 0, `git ${args.join(' ')}`);
   git('checkout', '-b', 'side');
   commitFile(repo, 'CHANGELOG.md', '# log\n\n- base\n- side\n', 'side');
   git('checkout', 'master');
   commitFile(repo, 'CHANGELOG.md', '# log\n\n- base\n- main\n', 'main');
-  assert.notEqual(spawnSync('git', ['merge', 'side'], { cwd: repo }).status, 0, 'the merge must conflict');
+  assert.notEqual(spawnSync('git', ['merge', 'side'], { cwd: repo, env: GIT_ENV }).status, 0, 'the merge must conflict');
   // the conflicted path is in the index three times (one stage per side and the base); it is reported once
   const lines = conflictMarkers(readFileSync(join(repo, 'CHANGELOG.md'), 'utf8'));
   assert.equal(lines.length, 2, 'both sides of the conflict are in the file');
