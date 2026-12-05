@@ -35,6 +35,27 @@ test('runVerb rejects names inherited from Object.prototype as unknown verbs', (
   }
 });
 
+// A verb that is not a string is no verb either, whatever coercion would do with it (tools/call got the same rule in #80):
+// it answers unknown verb like a string that names no verb, and it is never dispatched — an array or an object whose
+// toString names a real verb included. Before the guard the two coercible shapes ran that verb, and a Symbol, an object
+// without a toString, an object whose toString throws and a callable whose toString throws escaped as exceptions
+test('runVerb answers unknown verb for any verb that is not a string, whatever coercion would do with it', () => {
+  const circular = {}; circular.self = circular;
+  const { proxy: revoked, revoke } = Proxy.revocable(() => {}, {}); revoke();
+  for (const [verb, shown] of [
+    [42, '42'], [null, 'null'], [undefined, 'undefined'], [true, 'true'], [1n, '1'],
+    [Symbol('x'), 'Symbol(x)'],
+    [Object.create(null), '{}'], [{ toString() { throw new Error('x'); } }, '{}'],
+    [[1, 2], '[1,2]'], [{ toString: 1 }, '{"toString":1}'], [circular, '[unserializable verb]'],
+    // shapes that coerce to the name of a real verb: unknown verb all the same, that verb does not run
+    [['contract-version'], '["contract-version"]'], [{ toString() { return 'contract-version'; } }, '{}'],
+    // callables are not objects for typeof: their String() sits outside the JSON branch and throws the same way
+    [Object.assign(() => {}, { toString() { throw new Error('x'); } }), '[unserializable verb]'], [revoked, '[unserializable verb]'],
+  ]) {
+    assert.deepEqual(runVerb(verb, {}), { ok: false, error: `unknown verb: ${shown}` }, `the verb ${shown}`);
+  }
+});
+
 test('runVerb guards payload verbs against a non-object payload', () => {
   for (const payload of ['str', null, 42]) {
     assert.deepEqual(
