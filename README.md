@@ -28,7 +28,7 @@ Requires [Node.js ≥ 24](#prerequisites) and `git`. Commands appear under the `
 
 Per-command detail: [design doc §11](./docs/DESIGN.md#full-engine-vs-lite-mode).
 
-**3. Add the engine when you want orchestration** (numbered feature worktrees, sub-change branches, PR automation) — two coexisting channels: the **PATH channel** (`npm i -g speccode`, serving the bare `speccode` calls skills make; `bash scripts/install-shim.sh` from a checkout is the equivalent) and the **MCP channel** (per-host registration of `npx -y -p speccode speccode-mcp`, exposing the verbs as tools for the host's native agent; see [references/host-mapping/README.md](./references/host-mapping/README.md) for each host's install entry, tool mapping, MCP registration, and verification status). Maintainers: npm publishing is tag-triggered CI and requires the repo secret `NPM_TOKEN` (one-time setup).
+**3. Add the engine when you want orchestration** (numbered feature worktrees, sub-change branches, PR automation) — two coexisting channels: the **PATH channel** (`npm i -g speccode`, serving the bare `speccode` calls skills make; `bash scripts/install-shim.sh` from a checkout is the equivalent) and the **MCP channel** (per-host registration of `npx -y -p speccode speccode-mcp`, exposing the verbs as tools for the host's native agent; see [references/host-mapping/README.md](./references/host-mapping/README.md) for each host's install entry, tool mapping, MCP registration, and verification status). Maintainers: npm publishing is tag-triggered CI that authenticates by npm trusted publishing (OIDC) — no token secret; the package's Trusted Publisher on npmjs.com names `npm-publish.yml`.
 
 ## Prerequisites
 
@@ -148,7 +148,7 @@ Test-driven · systematic over improvisation · reduce complexity · evidence ov
 | Document | Contents |
 |---|---|
 | [Design Doc](./docs/DESIGN.md) | Full command reference, two-layer topology, checklist bookkeeping, full-engine vs lite mode, risks, installation & updates (plugin design document) |
-| [CHANGELOG](./CHANGELOG.md) | Release history (Keep a Changelog, all in Chinese) |
+| [CHANGELOG](./CHANGELOG.md) | Release history (Keep a Changelog): Chinese entries, each release topped by a one-line English summary (the earliest releases excepted) |
 | [Host mapping](./references/host-mapping/README.md) | Per-host install entries, tool mapping and verification status for the six supported coding agents |
 | [AGENTS.md](./AGENTS.md) | Development documentation (source of truth; `CLAUDE.md` is a thin Claude Code shell): three-layer architecture, testing conventions, speccode workflow |
 | `support/` | Dev-workflow skill (true source) and helper scripts — `speccode-workflow` installed to `.claude/skills/` via `support/install-skills.sh` for Claude Code lazy-loading |

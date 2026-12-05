@@ -6,7 +6,7 @@ This file provides guidance to coding agents (Claude Code, Codex, and other CLI 
 
 speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` slash 命令固化「多需求并行开发 + spec 文档托管 + PR/MR 流程标准化 + SDD 方法论(探索/文档/计划/子代理执行/评审)+ hooks」工作流。它管理**双层分支拓扑**:每个需求一个 feature 分支(git worktree,只放清单文档,不再占用主仓检出的 HEAD),实现全部在从 feature 分支切出的子变更 worktree;spec 文档(`speccode/`)在所有分支 tracked,随 PR 链路上 trunk。SDD 方法论命令自包含移植自 superpowers(v6.2.0),目标项目零外部依赖。
 
-完整设计文档见 `docs/DESIGN.md`(定位、命令快速参考表、双层分支拓扑图、清单即簿记、完整引擎与 lite 模式、风险 R1-R15)。门面文档(README ×2、DESIGN ×2、CONTRIBUTING、`support/`)由 `tests/docs-alignment.test.mjs` 守卫:README / DESIGN 两版逐段对齐、四份命令表恰为 23 个命令、六处均不含退役词汇与版本号 / 测试数量字面量、四份门面文档每条链接可解析、hooks 表与各 skill 的调用点一致。规格主档在 `speccode/spec/`(capability 目录以该目录现状为准),归档在 `speccode/archive/`。
+完整设计文档见 `docs/DESIGN.md`(定位、命令快速参考表、双层分支拓扑图、清单即簿记、完整引擎与 lite 模式、风险 R1-R15)。门面文档(README ×2、DESIGN ×2、CONTRIBUTING、`support/`)由 `tests/docs-alignment.test.mjs` 守卫:README / DESIGN 两版逐段对齐、四份命令表恰为 23 个命令、六处均不含退役词汇与版本号 / 测试数量字面量、四份门面文档每条链接可解析、hooks 表与各 skill 的调用点一致;同一份测试还钉着 CHANGELOG 的链接引用、最新发布段与已发布段。规格主档在 `speccode/spec/`(capability 目录以该目录现状为准),归档在 `speccode/archive/`。
 
 文档分工:根 `README.md`(英文)/ `README_CN.md`(中文)是 marketplace 用户门面,`docs/DESIGN.md`(英文)/ `docs/DESIGN_CN.md`(中文)是插件设计文档,本文件(AGENTS.md)是开发文档(不翻译)。本仓库是**单仓三合一**:仓库根即插件根,同时是 marketplace 仓(`.claude-plugin/` 内 `plugin.json` 与 `marketplace.json` 并存,`marketplace.json` 的 `plugins[0].source` 为 `"./"`)。仓库根另有五个多宿主 adapter 目录(`.codex-plugin/`、`.kimi-plugin/`、`.zcode-plugin/`、`.opencode/`、`.pi/`,分发配置而非自用工具,惰性不进打包声明;adapter 职责 = 注册 skills;MCP server 为宿主侧用户配置,接线指引在 `references/host-mapping/` 各文档「MCP 注册」节)与 `scripts/install-shim.sh`(非 CC 宿主的 PATH shim 安装器);宿主映射文档在 `references/host-mapping/`(总览见该目录 README)。
 
@@ -14,7 +14,7 @@ speccode 是一个 **Claude Code 流程编排插件**,用一组 `/speccode:*` sl
 
 ## 常用命令
 
-Node ≥ 24。根 `package.json` 仅承载 npm 分发元数据(name/version/bin/files 白名单,守卫测试与双 manifest 三方同步版本)——无 dependencies(纯 ESM、零第三方依赖不变,仅 `node:` 内置模块)、无构建步骤;`npm i -g speccode` 是 shim 之外的引擎 PATH 通道(`v*` tag CI 自动 npm publish,凭据 NPM_TOKEN)。
+Node ≥ 24。根 `package.json` 仅承载 npm 分发元数据(name/version/bin/files 白名单,守卫测试与双 manifest 三方同步版本)——无 dependencies(纯 ESM、零第三方依赖不变,仅 `node:` 内置模块)、无构建步骤;`npm i -g speccode` 是 shim 之外的引擎 PATH 通道(`v*` tag CI 自动 npm publish,以 npm trusted publishing(OIDC)认证,不用令牌)。
 
 ```bash
 # 全量测试 —— 必须用 glob 形式
@@ -90,6 +90,7 @@ speccode 编排的分支拓扑是**双层**:feature 分支(每个需求一个,`c
 ## 测试约定
 
 - 全量测试(用例数量以 `tests/` 目录为准,对应关系可由 `ls tests/` 直接看到)。涉及 git 的测试用 `tests/helpers/tmprepo.mjs` 的 `makeRepo()` / `commitFile()` 建**真实临时 git 仓库**,用完清理。
+- `tests/docs-alignment.test.mjs` 的「已发布段」守卫从发布 tag 读 CHANGELOG 的快照:在 `git archive` 导出的副本、或不带 tag 的浅克隆里跑全量之前,先取回 tag(`git fetch <源> '+refs/tags/*:refs/tags/*'`;两个 CI 工作流的 checkout 已配 `fetch-tags: true`),否则它对每个缺 tag 的已发布版本各报一条问题,不跳过——豁免只有两类:最新发布版本(tag 推送之前)与首个版本。`git archive` 导出的副本没有 `.git`,照字面在其中 `git fetch` 只会得到 `fatal: not a git repository`:先 `git init` 并暂存文件(或直接用 `git clone` / `git worktree` 建副本)再取回 tag。检出早于某次发版时(该版本的 tag 已存在而检出里还没有那个版本段)不算丢失,合入 trunk 之后自然消失。
 - PR/等待类逻辑(`prtool`)与 hook 执行(`hooks`)通过**依赖注入**(`prtool` 注入 `run`,`hooks` 注入 `spawn`)做单测,不依赖真实 `gh`/`glab`、真实 hook 进程或真实等待。
 - CLI verb 在 `tests/cli.test.mjs` 用 `spawnSync('node', [BIN, ...])` 端到端测(写 verb 用 `input` 传 stdin),`BIN` 已用 `import.meta.url` 定位,与 cwd 无关。
 - 测试中比对 git 解析出的路径时,先用 `realpathSync` 归一:macOS 上 `git rev-parse --show-toplevel` 会把 `/var` 解析为 `/private/var`,而 `os.tmpdir()` 不解析符号链接,两边直接相等断言必挂。

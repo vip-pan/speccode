@@ -284,7 +284,7 @@ The engine reaches the skills through either of two channels (they can coexist):
 - **PATH channel** (skills invoke the bare `speccode` verb): `npm i -g speccode` — or, from a checkout, `bash scripts/install-shim.sh`, or `node <repo>/bin/speccode.mjs` directly. One PATH channel per machine.
 - **MCP channel** (the host's native agent consumes engine verbs as MCP tools): `npx -y -p speccode speccode-mcp`; per-host registration samples live in `references/host-mapping/`.
 
-Publishing is tag-triggered CI (`v*` tags; needs the one-time repo secret `NPM_TOKEN`).
+Publishing is tag-triggered CI (`v*` tags) that authenticates by npm trusted publishing (OIDC) — no token secret.
 
 The engine is deliberately small — 11 verbs: PR tooling (`query-pr`, `repo-merge-config`), hooks (`run-hook`), atomic config writes (`read-config`, `write-config`, `backup-config`), the MCP front end's self-report (`contract-version`), branch naming (`new-branch-id`, `parse-branch`), the trunk name (`default-branch`), and `plugin-root` for locating bundled templates. Everything else — worktrees, the test branch, squash-landing, status, checklists — is plain git plus documents in the skills.
 

@@ -28,7 +28,7 @@
 
 逐命令细节见[设计文档 §11](./docs/DESIGN_CN.md#完整引擎与-lite-模式)。
 
-**3. 需要编排时再加引擎**(编号 feature worktree、子变更分支、PR 自动化)——双通道可并存:**PATH 通道**(`npm i -g speccode`,供 skills 裸调 `speccode`;检出内 `bash scripts/install-shim.sh` 是等价通路)与 **MCP 通道**(按各宿主注册 `npx -y -p speccode speccode-mcp`,把 verb 以 tool 形态提供给宿主原生 agent;各宿主的安装入口、工具映射、MCP 注册与验证状态见 [references/host-mapping/README.md](./references/host-mapping/README.md))。维护者:npm 发布由 tag 触发 CI,需一次性配置仓库 secret `NPM_TOKEN`。
+**3. 需要编排时再加引擎**(编号 feature worktree、子变更分支、PR 自动化)——双通道可并存:**PATH 通道**(`npm i -g speccode`,供 skills 裸调 `speccode`;检出内 `bash scripts/install-shim.sh` 是等价通路)与 **MCP 通道**(按各宿主注册 `npx -y -p speccode speccode-mcp`,把 verb 以 tool 形态提供给宿主原生 agent;各宿主的安装入口、工具映射、MCP 注册与验证状态见 [references/host-mapping/README.md](./references/host-mapping/README.md))。维护者:npm 发布由 tag 触发 CI,以 npm trusted publishing(OIDC)认证,不使用令牌 secret;npmjs.com 上该包的 Trusted Publisher 指向 `npm-publish.yml`。
 
 ## 前置依赖
 
@@ -148,7 +148,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
 | 文档 | 内容 |
 |---|---|
 | [设计文档](./docs/DESIGN_CN.md) | 全套命令详表、双层拓扑、清单簿记、完整引擎与 lite 模式、风险、安装与更新(插件设计文档) |
-| [CHANGELOG](./CHANGELOG.md) | 版本发布记录(Keep a Changelog,全中文) |
+| [CHANGELOG](./CHANGELOG.md) | 版本发布记录(Keep a Changelog):中文条目,每个版本段顶部有一行英文摘要(最早的几个版本除外) |
 | [宿主映射](./references/host-mapping/README.md) | 六个受支持 coding agent 的安装入口、工具映射与验证状态 |
 | [AGENTS.md](./AGENTS.md) | 开发文档真源(`CLAUDE.md` 为 Claude Code 薄壳):三层架构、测试约定、speccode 工作流 |
 | `support/` | 开发工作流 skill(真源)与辅助脚本——`speccode-workflow` 经 `support/install-skills.sh` 安装到 `.claude/skills/`,供 Claude Code 懒加载 |
