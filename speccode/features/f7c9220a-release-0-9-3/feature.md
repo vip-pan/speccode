@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| f7c9220a-release-0-9-3 | worktree/f7c9220a-release-0-9-3 | — | in_progress | 发版 0.9.3:三处版本号与 CHANGELOG 定稿放进同一个提交 |
+| f7c9220a-release-0-9-3 | worktree/f7c9220a-release-0-9-3 | — | done | 发版 0.9.3:三处版本号与 CHANGELOG 定稿放进同一个提交 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
