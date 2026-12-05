@@ -1,8 +1,11 @@
 // docs-alignment.test.mjs — the facade documents (README EN/CN, DESIGN EN/CN) describe the current architecture,
 // the two language versions stay structurally aligned, and nothing hardcodes versions or test counts.
 // Before lite-engine-docs these documents were guarded by nothing and had drifted behind every unreleased change.
+// The file also pins the CHANGELOG itself — its link references, its newest released section against the manifests,
+// and its released sections against their tags (the three CHANGELOG guards further down).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -131,10 +134,17 @@ test('the facade documents carry no retired vocabulary outside the listed retire
   }
 });
 
+// The version the three manifests carry, and the CHANGELOG as one entry per version heading, newest first
+// ([Unreleased] included while it has a heading of its own) — read the same way by the no-version guard below and
+// by the CHANGELOG guards further down
+const MANIFESTS = ['package.json', '.claude-plugin/plugin.json', '.zcode-plugin/plugin.json'];
+const manifestVersions = () => new Set(MANIFESTS.map((rel) => JSON.parse(read(rel)).version));
+const changelogSections = (md = read('CHANGELOG.md')) => md.split(/^## /m).slice(1).filter((s) => s.startsWith('['));
+
 test('the facade documents hardcode no version and no test count', () => {
   // every x.y.z literal is a version of something: the only one allowed is the third-party methodology port
   const THIRD_PARTY = ['6.2.0'];
-  const versions = new Set(['package.json', '.claude-plugin/plugin.json', '.zcode-plugin/plugin.json'].map((rel) => JSON.parse(read(rel)).version));
+  const versions = manifestVersions();
   // not `{ ...README, ...DESIGN }`: both maps have the keys en/cn and the spread would drop the READMEs
   for (const [name, text] of [['README.md', README.en], ['README_CN.md', README.cn], ['docs/DESIGN.md', DESIGN.en], ['docs/DESIGN_CN.md', DESIGN.cn], ['CONTRIBUTING.md', read('CONTRIBUTING.md')], ['support/speccode-workflow/SKILL.md', read('support/speccode-workflow/SKILL.md')]]) {
     for (const v of versions) assert.ok(!text.includes(v), `${name} does not hardcode the plugin version ${v}`);
@@ -142,8 +152,7 @@ test('the facade documents hardcode no version and no test count', () => {
     for (const m of text.matchAll(/\b\d{2,}\/\d{2,}\b/g)) assert.fail(`${name} looks like a test count: ${m[0]}`);
     for (const m of text.matchAll(/\b\d+\s*(passing\s+|failing\s+)?(tests?|test cases)\b|\d+\s*个\s*(测试(用例)?|用例)/g)) assert.fail(`${name} looks like a test count: ${m[0]}`);
   }
-  // One entry per version heading, newest first
-  const sections = read('CHANGELOG.md').split(/^## /m).slice(1).filter((s) => s.startsWith('['));
+  const sections = changelogSections();
   // the release discipline the spec states: a version bump never lands without its CHANGELOG section
   for (const v of versions) assert.ok(sections.some((s) => s.startsWith(`[${v}]`)), `the CHANGELOG carries the section of version ${v}`);
   // the one version statement the design document makes is derived, not typed (contractUpgradeProblems below)
@@ -235,6 +244,289 @@ test('the contract-upgrade guard decides every CHANGELOG state it can meet', () 
   assert.deepEqual(run([unreleased(Array.from({ length: 11 }, (_, i) => [4 + i, 5 + i])), three], saidOnce(4, 15), 15), ['the count words cover the number of bumps']);
 });
 
+// CHANGELOG link references — what no guard read before. The "carries the section" assertion above is satisfied by a
+// section of the manifests' version wherever it sits; which comparison each version links, whether [Unreleased]
+// still starts at the newest release, and whether a heading carries its date suffix were checked by reading the file
+// at every release (the 0.9.1 and 0.9.2 release chores both recorded a wrong or stale link as a probe that stayed
+// green). One reference per version heading, comparing it with the version before it. The first release has no tag
+// before it: it links the commit it was published from, and the release above it compares from that commit.
+// [Unreleased] is referenced with no heading of its own right after a release — allowed — but it must compare the
+// newest release with HEAD. Pure: the real-file test and the state table below both call it.
+const REPO_URL = JSON.parse(read('package.json')).repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
+const RELEASED_HEADING = /^## \[(\d+\.\d+\.\d+)\] - \d{4}-\d{2}-\d{2}$/;
+const LINK_REFERENCE = /^\[([^\]\n]+)\]: (\S+)$/;
+// a reference definition names a CHANGELOG section only as a version or [Unreleased]; under any other name (a pull
+// request cited in an entry) it is prose of the entry, and the guard does not read it
+const VERSION_NAME = /^\d+\.\d+\.\d+$/;
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function changelogLinkProblems(md, repo) {
+  const problems = [];
+  const lines = md.split('\n');
+  for (const h of lines.filter((l) => l.startsWith('## [') && l !== '## [Unreleased]' && !RELEASED_HEADING.test(l))) {
+    problems.push(`not a release heading (## [x.y.z] - YYYY-MM-DD): ${h}`);
+  }
+  const released = lines.flatMap((l) => RELEASED_HEADING.exec(l)?.slice(1) ?? []);
+  const refs = new Map();
+  for (const line of lines) {
+    const m = LINK_REFERENCE.exec(line);
+    if (!m || (!VERSION_NAME.test(m[1]) && m[1] !== 'Unreleased')) continue;
+    if (refs.has(m[1])) problems.push(`[${m[1]}] has two link references`);
+    refs.set(m[1], m[2]);
+  }
+  const linkOf = (name) => {
+    const url = refs.get(name);
+    if (url === undefined) return null;
+    const c = new RegExp(`^${escapeRegExp(repo)}/compare/(\\S+)\\.\\.\\.(\\S+)$`).exec(url);
+    if (c) return { from: c[1], to: c[2] };
+    const k = new RegExp(`^${escapeRegExp(repo)}/commit/([0-9a-f]{7,40})$`).exec(url);
+    return k ? { commit: k[1] } : {};
+  };
+  const [newest] = released;
+  const first = released.at(-1);
+  const firstLink = first === undefined ? null : linkOf(first);
+  released.forEach((v, i) => {
+    const link = linkOf(v);
+    if (link === null) { problems.push(`[${v}] has no link reference`); return; }
+    if (v === first) {
+      // the first release: no tag before it — it links the commit it was published from (or compares up to itself
+      // when an earlier tag exists)
+      if (link.commit === undefined && link.to !== `v${v}`) problems.push(`[${v}] is the first release: link the commit it was published from, or compare up to v${v}`);
+      return;
+    }
+    const older = released[i + 1];
+    if (link.to === undefined) { problems.push(`[${v}] does not link a comparison: ${refs.get(v)}`); return; }
+    const from = older === first && firstLink?.commit !== undefined ? firstLink.commit : `v${older}`;
+    if (link.to !== `v${v}`) problems.push(`[${v}] compares up to ${link.to}, not v${v}`);
+    if (link.from !== from) problems.push(`[${v}] compares from ${link.from}, not ${from}`);
+  });
+  const unreleased = linkOf('Unreleased');
+  const unreleasedHeading = lines.includes('## [Unreleased]');
+  if (unreleased === null && unreleasedHeading) problems.push('[Unreleased] has no link reference');
+  if (unreleased !== null && newest !== undefined && (unreleased.from !== `v${newest}` || unreleased.to !== 'HEAD')) {
+    problems.push(`[Unreleased] compares v${newest}...HEAD, not ${refs.get('Unreleased')}`);
+  }
+  for (const name of refs.keys()) if (name !== 'Unreleased' && !released.includes(name)) problems.push(`[${name}] is referenced but has no heading`);
+  return problems;
+}
+
+test('every CHANGELOG version heading has one link reference comparing it with the version before it', () => {
+  assert.deepEqual(changelogLinkProblems(read('CHANGELOG.md'), REPO_URL), []);
+});
+
+test('the link-reference guard decides every CHANGELOG state it can meet', () => {
+  const R = 'https://github.com/o/r';
+  // one synthetic section per heading, then the link references at the end of the file
+  const log = (headings, ...refs) => [...headings.map((h) => (h === 'Unreleased' ? `## [Unreleased]` : `## [${h}] - 2026-12-05`) + '\n\nbody\n'), ...refs].join('\n');
+  const compare = (name, from, to) => `[${name}]: ${R}/compare/${from}...${to}`;
+  const run = (md) => changelogLinkProblems(md, R);
+  const first = `[0.1.0]: ${R}/commit/abc1234`;
+  const headings = ['Unreleased', '2.0.0', '1.0.0', '0.1.0'];
+  // today's shape: the first release links its commit, the release above it compares from that commit
+  assert.deepEqual(run(log(headings, compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first)), []);
+  // the first release compared from an earlier tag: the release above it compares from v of the first release
+  assert.deepEqual(run(log(['2.0.0', '1.0.0', '0.1.0'], compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'v0.1.0', 'v1.0.0'), compare('0.1.0', 'v0.0.9', 'v0.1.0'))), []);
+  // the chain: a baseline that is not the version below, an endpoint that is not the section's own version, and the
+  // release above the first one no longer comparing from the commit the first release links
+  const rest = [compare('Unreleased', 'v2.0.0', 'HEAD'), compare('1.0.0', 'abc1234', 'v1.0.0'), first];
+  assert.deepEqual(run(log(headings, compare('2.0.0', 'v0.1.0', 'v2.0.0'), ...rest)), ['[2.0.0] compares from v0.1.0, not v1.0.0']);
+  assert.deepEqual(run(log(headings, compare('2.0.0', 'v1.0.0', 'v2.0.1'), ...rest)), ['[2.0.0] compares up to v2.0.1, not v2.0.0']);
+  assert.deepEqual(run(log(headings, compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), compare('0.1.0', 'v0.0.9', 'v0.1.0'))), ['[1.0.0] compares from abc1234, not v0.1.0']);
+  // [Unreleased] follows the newest heading
+  assert.deepEqual(run(log(headings, compare('Unreleased', 'v1.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first)),
+    ['[Unreleased] compares v2.0.0...HEAD, not https://github.com/o/r/compare/v1.0.0...HEAD']);
+  // a heading without its reference, and a reference without its heading
+  assert.deepEqual(run(log(headings, compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), first)), ['[1.0.0] has no link reference']);
+  assert.deepEqual(run(log(headings, compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first, compare('9.9.9', 'v2.0.0', 'v9.9.9'))),
+    ['[9.9.9] is referenced but has no heading']);
+  // a reference into another repository, and two references for one version
+  assert.deepEqual(run(log(['2.0.0', '1.0.0', '0.1.0'], '[2.0.0]: https://github.com/other/other/compare/v1.0.0...v2.0.0', compare('1.0.0', 'abc1234', 'v1.0.0'), first)),
+    ['[2.0.0] does not link a comparison: https://github.com/other/other/compare/v1.0.0...v2.0.0']);
+  assert.deepEqual(run(log(['2.0.0'], compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('2.0.0', 'v1.0.0', 'v2.0.0'))), ['[2.0.0] has two link references']);
+  // the first release's reference points into another repository: neither of its two accepted shapes. (The release
+  // above it compares from v of the first release, as it does whenever the first release links no commit.)
+  assert.deepEqual(run(log(['2.0.0', '1.0.0', '0.1.0'], compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'v0.1.0', 'v1.0.0'), '[0.1.0]: https://github.com/other/other/commit/abc1234')),
+    ['[0.1.0] is the first release: link the commit it was published from, or compare up to v0.1.0']);
+  // a reference definition under a name that is not a version (a pull request cited in an entry) is not read at all;
+  // a version-shaped orphan next to it still is
+  const today = [compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first];
+  assert.deepEqual(run(log(headings, ...today, '[PR #88]: https://github.com/o/r/pull/88')), []);
+  assert.deepEqual(run(log(headings, ...today, '[PR #88]: https://github.com/o/r/pull/88', compare('9.9.9', 'v2.0.0', 'v9.9.9'))),
+    ['[9.9.9] is referenced but has no heading']);
+  // a heading without its date suffix leaves the chain: its reference is an orphan and [Unreleased] has nothing to
+  // compare from
+  const dated = log(headings, compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first);
+  assert.deepEqual(run(dated.replace('## [2.0.0] - 2026-12-05', '## [2.0.0]')),
+    ['not a release heading (## [x.y.z] - YYYY-MM-DD): ## [2.0.0]', '[Unreleased] compares v1.0.0...HEAD, not https://github.com/o/r/compare/v2.0.0...HEAD', '[2.0.0] is referenced but has no heading']);
+  // a [Unreleased] heading needs its reference; the reference alone is the state right after a release
+  assert.deepEqual(run(log(headings, compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first)), ['[Unreleased] has no link reference']);
+  assert.deepEqual(run(log(['2.0.0', '1.0.0', '0.1.0'], compare('Unreleased', 'v2.0.0', 'HEAD'), compare('2.0.0', 'v1.0.0', 'v2.0.0'), compare('1.0.0', 'abc1234', 'v1.0.0'), first)), []);
+});
+
+// The "carries the section" assertion above lets two states through: three manifests left behind by a release while
+// the heading above already names the next version (recorded as a surviving probe by the 0.9.1 and the 0.9.2
+// release chores), and a CHANGELOG finalized ahead of the manifests. The first section that is not [Unreleased]
+// is exactly the manifests' version — while [Unreleased] collects entries between releases, that is still the
+// version the manifests carry
+test('the newest released CHANGELOG section is the manifests\' version', () => {
+  const newestReleased = changelogSections().find((s) => !s.startsWith('[Unreleased]')) ?? '';
+  assert.deepEqual([...manifestVersions()], [/^\[([^\]]+)\]/.exec(newestReleased)?.[1]], 'the first section that is not [Unreleased] is the version the three manifests carry');
+});
+
+// A released section is history: once its tag exists nothing may edit or drop its entries — the 0.9.1 release chore
+// recorded a deleted entry as a probe that stayed green, the 0.9.2 one a deleted summary line. The reference is the
+// tag itself (git show v<version>:CHANGELOG.md), so no table is kept by hand. What is compared is the body of the
+// section: not the heading (its date is a convention of the release chore, not part of the entries) and not the link
+// references that trail the last section of the file (the parser hands them to that section, and they change at
+// every release) — both bodies trimmed, so whitespace at either end of a body does not count. Three releases gained
+// their English summary line after their tag (7b72560, first shipped in v0.2.6): for them the entries are compared
+// without it. That list does not grow — the summary line is written by the release chore that finalizes the section,
+// before the tag.
+//
+// Fails closed on a missing tag: the default CI checkout fetches one commit and no tags, an archive copy has none,
+// and an empty comparison would read exactly like "unchanged". Two releases legitimately have no tag — the newest
+// one (merged, tag not pushed yet) and the first one: the CHANGELOG says so itself by linking the commit it was
+// published from instead of a comparison. Every other missing tag is reported. One missing section is not a loss
+// either: a tag newer than the newest release this checkout carries. Tags are shared repository-wide, and a branch
+// cut from an earlier trunk simply predates that release — its section is not here yet and arrives with the merge;
+// reporting it as gone would turn every in-flight branch red at each release, on this repository's own landing gate.
+// (A checkout that dropped its own newest section reads the same way to this guard; the two guards above report
+// that one — the manifests' version is no longer the first released section, and its link reference is an orphan;
+// only an un-release — the manifests stepped back with it — reads as stale to every guard.)
+// The remedy for missing tags is to fetch them: `fetch-tags: true` (or `fetch-depth: 0`) on actions/checkout in CI,
+// `git fetch <source> '+refs/tags/*:refs/tags/*'` in a copy — a copy exported with `git archive` has no .git at all,
+// so it takes a `git init` and a staging of its files (or being made with `git clone` / `git worktree`) first.
+// The first release's exemption — no tag, so nothing to compare — is read off its commit link. This expression takes
+// any version that carries one; that only the first release may carry a commit link is the link-reference guard's
+// ruling (changelogLinkProblems reports it for every other release). The two reading rules differ on purpose: one
+// opens the exemption, the other bounds it.
+const COMMIT_LINKED = /^\[(\d+\.\d+\.\d+)\]: \S+\/commit\/[0-9a-f]{7,40}$/gm;
+// the body of a section: everything but its heading line, without the link references trailing the last section
+const sectionBody = (section) => section.replace(/^[^\n]*\n/, '').replace(/(?:\n\[[^\]\n]+\]: \S+)+\s*$/, '').trim();
+const SUMMARY_BACKFILLED = new Set(['0.2.3', '0.2.4', '0.2.5']);
+const withoutSummary = (body) => body.replace(/^> EN:[^\n]*\n+/, '');
+// x.y.z by its three numbers — not as strings ("0.10.0" sorts before "0.9.2"), and not by ancestry: in the shallow
+// CI checkout only a tag on the checked-out commit itself is an ancestor of HEAD, every other tag is not
+const isNewer = (a, b) => {
+  const [a1, a2, a3] = a.split('.').map(Number), [b1, b2, b3] = b.split('.').map(Number);
+  return a1 !== b1 ? a1 > b1 : a2 !== b2 ? a2 > b2 : a3 > b3;
+};
+
+// the CHANGELOG as it was at tag v<version>, for every release tag the checkout has (the tags of this repository:
+// a copy or a shallow clone without them makes the guard fail closed). A checkout whose tags cannot be listed at all
+// — a copy exported with git archive is not a git repository — fails the same way, in a message that names both
+// remedies instead of git's raw "not a git repository"
+const taggedChangelogs = (root = ROOT) => {
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const listed = git('tag', '--list', 'v*');
+  if (listed.status !== 0) {
+    throw new Error([
+      'this guard reads every released CHANGELOG section from its tag, and the tags of this checkout cannot be listed.',
+      `git tag --list v* failed here: ${listed.error || listed.stderr.trim()}.`,
+      "(in CI: fetch-tags: true or fetch-depth: 0 on actions/checkout; in a copy: git fetch <source> '+refs/tags/*:refs/tags/*' —",
+      "a directory exported with git archive has no .git: git init and stage its files first, or make the copy with git clone / git worktree)",
+    ].join(' '));
+  }
+  const out = {};
+  for (const name of listed.stdout.split('\n').filter((n) => /^v\d+\.\d+\.\d+$/.test(n))) {
+    const shown = git('show', `${name}:CHANGELOG.md`);
+    if (shown.status !== 0) throw new Error(`git show ${name}:CHANGELOG.md: ${shown.error || shown.stderr.trim()}`);
+    out[name.slice(1)] = shown.stdout;
+  }
+  return out;
+};
+
+function releasedSectionProblems({ sections, tags, commitLinked = [], summaryBackfilled = SUMMARY_BACKFILLED }) {
+  const problems = [];
+  const inTree = sections.flatMap((s) => /^\[(\d+\.\d+\.\d+)\]/.exec(s)?.slice(1) ?? []);
+  const [newest] = inTree;
+  for (const v of [...new Set([...inTree, ...Object.keys(tags)])]) {
+    if (commitLinked.includes(v)) continue;
+    const now = sections.find((s) => s.startsWith(`[${v}]`));
+    const atTag = tags[v];
+    if (atTag === undefined) {
+      // the newest release may not be tagged yet (merged, tag not pushed); every other missing tag fails closed
+      if (v !== newest) problems.push(`tag v${v} is missing: this guard reads every released section from its tag (in CI: fetch-tags: true or fetch-depth: 0; in a copy: git fetch <source> '+refs/tags/*:refs/tags/*')`);
+      continue;
+    }
+    const then = changelogSections(atTag).find((s) => s.startsWith(`[${v}]`));
+    if (then === undefined) { problems.push(`tag v${v} carries no [${v}] section`); continue; }
+    if (now === undefined) {
+      // missing from this checkout. A tag newer than the newest release the checkout carries says the checkout was
+      // cut before that release — not a loss, the section is simply not here yet. Anything else is a section
+      // deleted after its release
+      if (newest !== undefined && isNewer(v, newest)) continue;
+      problems.push(`the [${v}] section is gone: tag v${v} carries it`); continue;
+    }
+    const [nowBody, thenBody] = [sectionBody(now), sectionBody(then)];
+    const same = summaryBackfilled.has(v) ? withoutSummary(nowBody) === thenBody : nowBody === thenBody;
+    if (!same) problems.push(`the [${v}] section differs from tag v${v}: its entries were edited or removed after the release`);
+  }
+  return problems;
+}
+
+test('no released CHANGELOG section lost entries after its tag', () => {
+  const md = read('CHANGELOG.md');
+  const commitLinked = [...md.matchAll(COMMIT_LINKED)].map((m) => m[1]);
+  assert.deepEqual(releasedSectionProblems({ sections: changelogSections(md), tags: taggedChangelogs(), commitLinked }), [], 'no released CHANGELOG section lost entries after its tag');
+});
+
+test('the released-section guard decides every CHANGELOG state it can meet', () => {
+  const R = 'https://github.com/o/r';
+  // one released section: a dated heading, its summary line, one entry
+  const body = (v, text) => `## [${v}] - 2026-12-04\n\n> EN: ${v}\n\n- Fixed: ${text}\n`;
+  const refs = (top) => `[Unreleased]: ${R}/compare/v${top}...HEAD\n[${top}]: ${R}/compare/v1.0.0...v${top}\n`;
+  // newest first: 2.0.0 is not tagged yet, 1.0.0 is, 0.1.0 is the first release — it links its commit and has no tag
+  const now = `${body('2.0.0', 'two')}\n${body('1.0.0', 'one')}\n${body('0.1.0', 'first')}\n${refs('2.0.0')}[0.1.0]: ${R}/commit/abc1234\n`;
+  const at = { '1.0.0': `${body('1.0.0', 'one')}\n${body('0.1.0', 'first')}\n${refs('1.0.0')}[0.1.0]: ${R}/commit/abc1234\n` };
+  const run = (sections, tags, summaryBackfilled) => releasedSectionProblems({ sections, tags, commitLinked: ['0.1.0'], summaryBackfilled });
+  const MISSING = 'tag v1.0.0 is missing: this guard reads every released section from its tag (in CI: fetch-tags: true or fetch-depth: 0; in a copy: git fetch <source> \'+refs/tags/*:refs/tags/*\')';
+  const EDITED = 'the [1.0.0] section differs from tag v1.0.0: its entries were edited or removed after the release';
+  // unchanged: the newest release has no tag yet, the first release never has one
+  assert.deepEqual(run(changelogSections(now), at), []);
+  // an entry removed after the release, the summary line removed, the whole section gone
+  assert.deepEqual(run(changelogSections(now.replace('- Fixed: one\n', '')), at), [EDITED]);
+  assert.deepEqual(run(changelogSections(now.replace('> EN: 1.0.0\n\n', '')), at), [EDITED]);
+  assert.deepEqual(run(changelogSections(now).filter((s) => !s.startsWith('[1.0.0]')), at), ['the [1.0.0] section is gone: tag v1.0.0 carries it']);
+  // a tag newer than the newest release of the checkout (the checkout's newest is 2.0.0, the tags carry 9.9.9): the
+  // checkout was cut before that release, so a section the tag carries and the checkout does not have is not a loss
+  assert.deepEqual(run(changelogSections(now), { ...at, '9.9.9': `${body('9.9.9', 'nine')}\n${body('2.0.0', 'two')}\n${body('1.0.0', 'one')}\n${body('0.1.0', 'first')}\n` }), []);
+  // newer by the three numbers, not as a string: 0.10.0 is newer than 0.9.2
+  assert.deepEqual(run(changelogSections(now.replaceAll('2.0.0', '0.9.2')), { ...at, '0.10.0': `${body('0.10.0', 'ten')}\n${body('0.9.2', 'two')}\n` }), []);
+  // a missing tag fails closed for every release but the newest — every one of them, not only the first
+  assert.deepEqual(run(changelogSections(now), {}), [MISSING]);
+  assert.deepEqual(releasedSectionProblems({ sections: changelogSections(now), tags: {} }), [MISSING, MISSING.replace('v1.0.0', 'v0.1.0')]);
+  // the newest release is compared as soon as its tag exists
+  const allTagged = { ...at, '2.0.0': `${body('2.0.0', 'two')}\n${body('1.0.0', 'one')}\n${body('0.1.0', 'first')}\n` };
+  // a newer tag whose snapshot carries no section of its own (the tag went onto the wrong commit) is still reported:
+  // the snapshot is checked before the stale-checkout exemption
+  assert.deepEqual(run(changelogSections(now), { ...at, '9.9.9': `${body('0.1.0', 'first')}\n` }), ['tag v9.9.9 carries no [9.9.9] section']);
+  // the checkout's own newest section dropped while its tag exists: exempt by the rule above — the two guards above
+  // this one report it (pinned as intended; an un-release is not told apart, see the comment at releasedSectionProblems)
+  assert.deepEqual(run(changelogSections(now).filter((s) => !s.startsWith('[2.0.0]')), allTagged), []);
+  assert.deepEqual(run(changelogSections(now), allTagged), []);
+  assert.deepEqual(run(changelogSections(now.replace('- Fixed: two\n', '')), allTagged), ['the [2.0.0] section differs from tag v2.0.0: its entries were edited or removed after the release']);
+  // a tag whose snapshot does not carry the section of its own version
+  assert.deepEqual(run(changelogSections(now), { '1.0.0': `${body('0.1.0', 'first')}\n` }), ['tag v1.0.0 carries no [1.0.0] section']);
+  // another date in the heading is not a change of the entries
+  assert.deepEqual(run(changelogSections(now.replace('[1.0.0] - 2026-12-04', '[1.0.0] - 2027-01-01')), at), []);
+  // the link references that trail the last section of the file are not part of its entries
+  const lastNow = `${body('2.0.0', 'two')}\n${body('1.0.0', 'one')}\n${refs('2.0.0')}`;
+  const lastAt = { '1.0.0': `${body('1.0.0', 'one')}\n${refs('1.0.0')}` };
+  assert.deepEqual(releasedSectionProblems({ sections: changelogSections(lastNow), tags: lastAt }), []);
+  assert.deepEqual(releasedSectionProblems({ sections: changelogSections(lastNow.replace('- Fixed: one\n', '')), tags: lastAt }),
+    ['the [1.0.0] section differs from tag v1.0.0: its entries were edited or removed after the release']);
+  // a release whose summary line was backfilled after its tag: the entries are compared without it
+  const backfilledNow = `${body('2.0.0', 'two')}\n${body('1.0.0', 'one')}\n${refs('2.0.0')}`;
+  const backfilledAt = { '1.0.0': `## [1.0.0] - 2026-12-04\n\n- Fixed: one\n` };
+  assert.deepEqual(run(changelogSections(backfilledNow), backfilledAt, new Set(['1.0.0'])), []);
+  assert.deepEqual(run(changelogSections(backfilledNow.replace('- Fixed: one\n', '')), backfilledAt, new Set(['1.0.0'])), [EDITED]);
+  assert.deepEqual(run(changelogSections(backfilledNow), backfilledAt, new Set()), [EDITED]);
+  // the default list names the three releases that really gained their line after the tag
+  assert.deepEqual(run(changelogSections(backfilledNow.replaceAll('1.0.0', '0.2.4')), { '0.2.4': `## [0.2.4] - 2026-12-04\n\n- Fixed: one\n` }), []);
+  assert.deepEqual(run(changelogSections(backfilledNow.replaceAll('1.0.0', '0.2.6')), { '0.2.6': `## [0.2.6] - 2026-12-04\n\n- Fixed: one\n` }), [EDITED.replaceAll('1.0.0', '0.2.6')]);
+});
+
 // the release discipline prose is where a release chore starts from. The pin reads the checklist subsection only:
 // the rules paragraph above it has always mentioned the tag and the GitHub Release, so a whole-section search
 // stayed green when either step was deleted
@@ -248,6 +540,23 @@ test('the workflow skill hands a release chore its checklist: tag, GitHub Releas
   assert.match(steps[1], /v<version>.*tag/, 'step 2 tags the merge commit');
   assert.match(steps[2], /GitHub Release.*CHANGELOG/, 'step 3 opens the GitHub Release from the CHANGELOG section');
   assert.match(steps[3], /npm view speccode@<version>.*latest/, 'step 4 verifies the version on npm and the latest tag');
+  // The shape of the list and the date of the heading, pinned after two release chores recorded both by hand: only
+  // step 1 is checked inside the change (applying reads every `- [ ]` as to-do; the tag, the GitHub Release and the
+  // npm verification can only follow the merge), and the heading carries the day the section was finalized — a merge
+  // or a tag on the next day does not rewrite it
+  // The intro is the whole block between the subsection heading and step 1, read wherever its text starts and
+  // however it is indented or wrapped: located by position, so a reworded or re-indented opening is not reported as
+  // a missing statement, a deleted one is reported as what it is, and text that follows step 4 is not read as an
+  // intro. The statement itself is pinned by the two phrases applying depends on — steps 2–4 can only run after the
+  // merge, and they are recorded without checkboxes
+  const afterHeading = discipline.slice(at).split('\n').slice(1);
+  const toStep = afterHeading.findIndex((l) => /^\d+\. \*\*/.test(l));
+  const intro = afterHeading.slice(0, toStep === -1 ? undefined : toStep).join('\n').trim();
+  assert.ok(intro, 'the checklist has an intro line');
+  assert.match(intro, /第 1 步在变更内可勾选[\s\S]*第 2–4 步只能合并后执行[\s\S]*不设勾选[\s\S]*合并后动作/, 'the checklist says that only step 1 is checked inside the change and steps 2–4 are post-merge actions');
+  assert.ok(!discipline.includes('每步都在变更内可勾选'), 'the checklist no longer claims that every step can be checked inside the change');
+  assert.match(steps[0], /YYYY-MM-DD.*定稿当天/, 'step 1 dates the section with the day it is finalized');
+  assert.match(steps[0], /跨到次日,不回改/, 'step 1 keeps that date when the merge or the tag falls on the next day');
 });
 
 test('README installs the lite boundary honestly: a summary table in Install and a deep link into DESIGN §11', () => {

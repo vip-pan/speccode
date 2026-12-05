@@ -148,7 +148,7 @@ Test-driven · systematic over improvisation · reduce complexity · evidence ov
 | Document | Contents |
 |---|---|
 | [Design Doc](./docs/DESIGN.md) | Full command reference, two-layer topology, checklist bookkeeping, full-engine vs lite mode, risks, installation & updates (plugin design document) |
-| [CHANGELOG](./CHANGELOG.md) | Release history (Keep a Changelog, all in Chinese) |
+| [CHANGELOG](./CHANGELOG.md) | Release history (Keep a Changelog): Chinese entries, each release topped by a one-line English summary (the earliest releases excepted) |
 | [Host mapping](./references/host-mapping/README.md) | Per-host install entries, tool mapping and verification status for the six supported coding agents |
 | [AGENTS.md](./AGENTS.md) | Development documentation (source of truth; `CLAUDE.md` is a thin Claude Code shell): three-layer architecture, testing conventions, speccode workflow |
 | `support/` | Dev-workflow skill (true source) and helper scripts — `speccode-workflow` installed to `.claude/skills/` via `support/install-skills.sh` for Claude Code lazy-loading |

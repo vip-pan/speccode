@@ -148,7 +148,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
 | 文档 | 内容 |
 |---|---|
 | [设计文档](./docs/DESIGN_CN.md) | 全套命令详表、双层拓扑、清单簿记、完整引擎与 lite 模式、风险、安装与更新(插件设计文档) |
-| [CHANGELOG](./CHANGELOG.md) | 版本发布记录(Keep a Changelog,全中文) |
+| [CHANGELOG](./CHANGELOG.md) | 版本发布记录(Keep a Changelog):中文条目,每个版本段顶部有一行英文摘要(最早的几个版本除外) |
 | [宿主映射](./references/host-mapping/README.md) | 六个受支持 coding agent 的安装入口、工具映射与验证状态 |
 | [AGENTS.md](./AGENTS.md) | 开发文档真源(`CLAUDE.md` 为 Claude Code 薄壳):三层架构、测试约定、speccode 工作流 |
 | `support/` | 开发工作流 skill(真源)与辅助脚本——`speccode-workflow` 经 `support/install-skills.sh` 安装到 `.claude/skills/`,供 Claude Code 懒加载 |

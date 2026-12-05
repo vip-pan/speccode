@@ -1,8 +1,9 @@
-## [Unreleased]
+## [0.9.3] - 2026-12-05
 
-> EN: npm publishing now authenticates by trusted publishing (OIDC) — the publish job grants `id-token: write` and runs `npm publish --provenance` without any token secret, so the long-lived `NPM_TOKEN` is no longer part of the release path (the package's Trusted Publisher on npmjs.com must name `npm-publish.yml`; a missing or mismatched one fails the publish job only); a guard keeps the workflow token-free; no contract bump (still 4), no BREAKING change.
+> EN: npm publishing now authenticates by trusted publishing (OIDC) — the publish job grants `id-token: write` and runs `npm publish --provenance` without any token secret, so the long-lived `NPM_TOKEN` is no longer part of the release path (the package's Trusted Publisher on npmjs.com must name `npm-publish.yml`; a missing or mismatched one fails the publish job only); a guard keeps the workflow token-free. The release discipline is guarded as well: three CHANGELOG guards check the link references of every version section, that the newest released section is the manifests' version, and that no released section changed after its tag; the release chore's checklist is pinned (heading date = the day of finalization; tag, GitHub Release and the npm verification are post-merge steps), and CI runs `actions/checkout` and `actions/setup-node` on their Node 24 majors with `fetch-tags: true`. No contract bump (still 4), no BREAKING change.
 
 - Changed: npm 发布改用 trusted publishing(OIDC)——`.github/workflows/npm-publish.yml` 在顶层声明 `permissions`(`id-token: write`、`contents: read`),发布步改为 `npm publish --provenance --access public`,不再带 `NODE_AUTH_TOKEN`。依据:npm 官方文档写明,带 Bypass 2FA 的 granular access token 直接发布新版本的能力将在 2027 年 1 月被移除。合并前提:先在 npmjs.com 上为该包配置 Trusted Publisher(GitHub 用户或组织 `vip-pan`、仓库 `speccode`、工作流文件名 `npm-publish.yml`,并允许直接 `npm publish`),配置后 48 小时内完成一次成功发布;Trusted Publisher 未配置或与本工作流不匹配时只有发布步失败,tag 与 GitHub Release 不受影响(修正配置后 `gh run rerun <id> --failed`)。`tests/zcode-adapter.test.mjs` 新增守卫,钉住发布工作流声明了 `id-token: write` 且不含令牌;`AGENTS.md`、README 双语、DESIGN 双语里把 `NPM_TOKEN` 写成现行事实的句子同步。规格 `plugin-packaging`「版本发布纪律」同步。
+- Changed: 发版纪律与 CI——`tests/docs-alignment.test.mjs` 新增三条 CHANGELOG 守卫。其一,链接引用:每个版本标题(格式 `## [<版本>] - <YYYY-MM-DD>`)恰有一条指向上一个版本的比较链接引用,首发版本链接它的发布提交、其上一个版本以该提交为基线,`[Unreleased]` 的引用以最新发布版本为基线,除 `[Unreleased]` 外不允许有版本引用而无标题(名字不是版本号的引用式链接定义不参与)。其二,第一个不是 `[Unreleased]` 的版本段恰为三处 manifest 所载的版本——补上「三处 manifest 同时落后」「CHANGELOG 先于 manifest 定稿」两个此前存活的缺口。其三,已发布版本段的正文与它的 tag 快照(`git show v<版本>:CHANGELOG.md`)逐字节相同(首尾空白除外),标题日期与文末的链接引用不参与;0.2.3 / 0.2.4 / 0.2.5 三段在 tag 之后补过英文摘要行,只比条目;检出早于某次发版时(该版本的 tag 已存在而检出里还没有那个版本段)不算丢失,合入 trunk 之后自然消失;缺 tag 时变红而不跳过(最新发布版本在 tag 推送之前、以及首发版本除外),消息里给出 CI 与本地副本两种补救。这些地方此前靠发版时人工核对(0.9.1 与 0.9.2 的发版清单都记下过存活的探针)。`support/speccode-workflow`「发版 chore 的任务清单」改为「第 1 步在变更内可勾选;第 2–4 步只能合并后执行,记为不设勾选的合并后动作」,并新增约定:版本段标题日期取定稿当天,合并或打 tag 若跨到次日不回改;守卫钉住这两点。README 双语对 CHANGELOG 的描述不再写「全中文」,改为「中文条目,每个版本段顶部有一行英文摘要(最早的几个版本除外)」。两个工作流的 `actions/checkout` 与 `actions/setup-node` 升到运行在 Node 24 上的主版本(不再触发「Node.js 20 is deprecated」告警;`actions/setup-node` v6 起不再向 `.npmrc` 写 `always-auth`),`actions/checkout` 加 `fetch-tags: true`——已发布段守卫在 CI 里需要 tag;其余输入不变。规格 `plugin-packaging`「版本发布纪律」与「持续集成测试」同步。
 
 ## [0.9.2] - 2026-12-04
 
@@ -354,7 +355,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.2...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.3...HEAD
+[0.9.3]: https://github.com/vip-pan/speccode/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/vip-pan/speccode/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/vip-pan/speccode/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/vip-pan/speccode/compare/v0.8.0...v0.9.0
