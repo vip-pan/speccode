@@ -3,13 +3,24 @@ name: npm publish
 # Engine distribution channel: `npm i -g speccode` puts the CLI on PATH for
 # every coding-agent host (managed/upgraded by npm). Triggered by the same
 # `v<version>` tag the release discipline already creates — no tag, no
-# publish; main itself never publishes. Requires the repo secret NPM_TOKEN
-# (one-time setup; a missing token fails this job only, leaving the tag and
-# GitHub Release untouched).
+# publish; main itself never publishes. Auth is npm trusted publishing (OIDC),
+# not a token: this job asks GitHub for an OIDC token and the npm CLI exchanges
+# it for a short-lived publish token, so the package's Trusted Publisher on
+# npmjs.com must name this exact file (npm-publish.yml) and allow a direct
+# `npm publish`. Provenance attestations are generated from the publish. A
+# missing or mismatched Trusted Publisher fails this job only, leaving the tag
+# and GitHub Release untouched (fix the setting, then `gh run rerun <id>
+# --failed`).
 
 on:
   push:
     tags: ['v*']
+
+# id-token: write lets GitHub mint the OIDC token for this job. A permissions
+# block sets every unlisted permission to none, so checkout needs contents: read.
+permissions:
+  id-token: write
+  contents: read
 
 jobs:
   publish:
@@ -27,6 +38,4 @@ jobs:
       - name: Assert tag matches package.json version
         run: test "${GITHUB_REF_NAME#v}" = "$(node -p "require('./package.json').version")"
       - run: node --test ./tests/*.test.mjs
-      - run: npm publish --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm publish --provenance --access public

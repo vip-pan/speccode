@@ -284,7 +284,7 @@ Claude Code 是主宿主;另外五个宿主从同一个仓库安装(指向共享
 - **PATH 通道**(skills 裸调 `speccode` verb):`npm i -g speccode`——或用检出内 `bash scripts/install-shim.sh`,或直接 `node <repo>/bin/speccode.mjs`。每台机器一条 PATH 通道。
 - **MCP 通道**(宿主原生 agent 以 MCP tool 形态使用引擎 verb):`npx -y -p speccode speccode-mcp`;各宿主注册样例见 `references/host-mapping/`。
 
-发布由 tag 触发 CI(`v*` tag;需一次性配置仓库 secret `NPM_TOKEN`)。
+发布由 tag 触发 CI(`v*` tag),以 npm trusted publishing(OIDC)认证,不使用令牌 secret。
 
 引擎刻意很小——11 个 verb:PR 工具(`query-pr`、`repo-merge-config`)、hooks(`run-hook`)、config 原子写(`read-config`、`write-config`、`backup-config`)、MCP 前端自报(`contract-version`)、分支命名(`new-branch-id`、`parse-branch`)、主干名(`default-branch`),以及定位内置模板的 `plugin-root`。其余一切——worktree、测试分支、squash 落地、status、清单——都是 skill 里的普通 git 加文档。
 
