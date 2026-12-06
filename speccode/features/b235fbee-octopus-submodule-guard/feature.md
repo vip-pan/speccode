@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| b235fbee-octopus-submodule-guard | — | — | planned | octopus 后续:第一次 pull 就点名策略、testing 被拒时点名原因 |
+| b235fbee-octopus-submodule-guard | worktree/b235fbee-octopus-submodule-guard | — | in_progress | octopus 后续:第一次 pull 就点名策略、testing 被拒时点名原因 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
