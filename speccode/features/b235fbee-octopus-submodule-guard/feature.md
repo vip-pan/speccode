@@ -5,7 +5,7 @@
 ## 概要
 
 - **目标**:让 octopus 配置下的两条命令第一次就避开「被拒的 octopus 合并」——被拒的 octopus pull / merge 在 `submodule.recurse=true` 时会静默还原子模块工作区里的未提交改动(`git-merge-octopus` 内部跑 `git read-tree -v --reset -u <树>`,递归进子模块执行 reset,不留 stash、无提示;未设置该配置时留下脏条目 ` M sub`),重跑救不回。改法:**先探测后执行**——`finishing-feature`「PR 阶段的修正」第 2 步在第一次同步 pull 之前就查 `pull.twohead`,是 `octopus` 就直接用点名策略的形式(`-c pull.twohead=recursive`)发起第一次 pull,删掉「先裸 pull 被拒、再重跑一次」的路径;`/speccode:testing` 的测试分支合并被拒时先查 `pull.twohead`,是 `octopus` 就点名原因(octopus 不做文件级合并),不再走「没有未合并文件 → 重建测试分支」的重建路径(重建后仍被拒)。
-- **动机**:J(#85)留下的后续项。实测(2026-12-04,一次性仓库):配置是 octopus 且需要文件级合并时,`git pull` / `git merge` 直接退出(2),什么都不合并,但子模块工作区的未提交改动被还原;`testing` 现有处理(「没有未合并文件 → 重建测试分支」)在 octopus 下会无限撞墙;「被拒后再点名策略重跑」只对无子模块的场景安全。
+- **动机**:J(#85)留下的后续项。实测(2026-12-04 一次性仓库调查;2026-12-06 演练在 git 2.50.1 上复核):配置是 octopus 且需要文件级合并时,`git pull` / `git merge` 直接退出(2),什么都不合并,但 `submodule.recurse=true` 时子模块工作区的未提交改动被还原(未设置该配置时留下脏条目 ` M sub`);`testing` 现有处理(「没有未合并文件 → 重建测试分支」)在 octopus 下会无限撞墙;「被拒后再点名策略重跑」对子模块场景救不回损害。
 - **范围**:`skills/finishing-feature/SKILL.md`「PR 阶段的修正」第 2 步(探测提前、第一次 pull 点名、删重跑句)、`skills/testing/SKILL.md` 的测试分支合并被拒路径(查配置、点名原因)、两处的守卫钉子(`tests/cli.test.mjs`——#90 刚把整节钉子重建为逐块相等,本变更同场更新)、规格 `git-workflow-lifecycle` 的对应子句(经 delta;J 的先例:改命令的行为必须改规格)、演练用例(octopus + 子模块三态:无子模块 / 子模块带未提交改动 / 子模块未初始化)、CHANGELOG 一条中文条目。
 - **不做**:不改 `submodule.recurse` 的任何行为(git 的这个行为可以报上游,不在本变更);不给「工作区有未提交改动时同步」找出路(⑥d,等实际碰到);不动敌意配置形态(`GIT_CONFIG_COUNT`)的已知边界(守卫加固已记录);MUST NOT 改用户的 git 配置(点名策略只经 `-c` 对单条命令生效)。
 
