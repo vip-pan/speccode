@@ -42,6 +42,10 @@ speccode SHALL 为每个仓库维护至多一个测试 worktree,路径固定为 
 - **WHEN** 子变更 `worktree/a1b2c3d4-cart` 是从 feature 分支的较早提交切出的,其后 `worktree/a1b2c3d4-pay` 已落地到 feature 分支
 - **THEN** 合入 cart 之前命令 MUST 先把 feature 分支(含 pay 的落地提交)真实合并进测试分支,被测内容 MUST 同时含 pay 与 cart
 
+#### Scenario: octopus 配置下的合并直接点名策略
+- **WHEN** `git config --get pull.twohead` 输出 `octopus`(`submodule.recurse=true` 时被拒的 octopus 合并会静默还原子模块工作区的未提交改动,不留 stash、无提示;该配置未设置时留下脏条目 ` M sub`)
+- **THEN** 每处合并 MUST 直接以点名策略的形式发起(`git merge -s ort --no-ff --no-edit <分支>`,MUST NOT 改用户的配置;MUST NOT 先裸合并再重跑——重跑发生在被拒合并的损害之后);两种形态退出非零都按「真实合并与冲突处理」的现有分支处理(有未合并文件 → 冲突即停,没有 → 非冲突的合并失败),重建对 octopus 配置无效,改名策略才是出路
+
 #### Scenario: 非冲突的合并失败不当冲突处理
 - **WHEN** 某次 `merge --no-ff` 非零退出,但 `git diff --name-only --diff-filter=U` 为空(测试 worktree 里的未提交改动挡住了合并)
 - **THEN** 命令 MUST NOT 执行 `merge --abort`,MUST 报告并建议改选重建
