@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, spawnSync } from 'node:child_process';
-import { makeRepo, commitFile } from './helpers/tmprepo.mjs';
+import { makeRepo, commitFile, GIT_ENV } from './helpers/tmprepo.mjs';
 import { writeJsonAtomic } from '../lib/atomic.mjs';
 import { validateConfigShape } from '../lib/config.mjs';
 import { parseArgs } from '../bin/speccode.mjs';
@@ -294,7 +294,7 @@ test('new-branch-id returns a well-formed id via the CLI', () => {
     ['branch', 'worktree/0000000b-cart'],
     ['update-ref', 'refs/remotes/origin/feature/0000000c-pay', 'HEAD'],
   ]) {
-    const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+    const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV });
     assert.equal(g.status, 0, g.stderr);
   }
   const ids = new Set();
@@ -685,12 +685,42 @@ test('creation commands anchor every git call that takes a path', () => {
 // End-to-end rehearsals against a real temporary repository and the real engine. They verify
 // what results when the skills' steps are carried out (worktrees, checklist rows): the verb calls are real; the git commands are the rehearsals' own (absolute
 // worktree_dir, plain add), not read from the skill text — the anchoring rule (-C <主仓根>) is
-// rehearsed separately by the two "relative worktree_dir" cases at the end.
+// rehearsed separately by the two "relative worktree_dir" cases at the end. Every git process sh() starts runs with the
+// system and the global git config switched off (GIT_ENV from the helpers).
 function sh(cwd, ...args) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
   assert.equal(r.status, 0, `git ${args.join(' ')} failed: ${r.stderr}`);
   return r.stdout.trim();
 }
+
+// sh() starts git the way the shared helpers do (GIT_ENV in helpers/tmprepo.mjs): with the system and the global git
+// config switched off. The hostile global file below is handed to this process the way a developer's ~/.gitconfig is; a
+// repository sh() starts must not follow it
+test('the rehearsal helper sh() starts git with the system and the global git config switched off', (t) => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'speccode-gitenv-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hostile = join(dir, 'gitconfig');
+  writeFileSync(hostile, '[init]\n\tdefaultBranch = gitenv-probe\n');
+  const saved = { nosystem: process.env.GIT_CONFIG_NOSYSTEM, global: process.env.GIT_CONFIG_GLOBAL };
+  process.env.GIT_CONFIG_NOSYSTEM = '1';
+  process.env.GIT_CONFIG_GLOBAL = hostile;
+  try {
+    // control: an ordinary process of this test process does follow the hostile file, so the check below is not vacuous
+    const plain = join(dir, 'plain');
+    const init = spawnSync('git', ['init', '-q', plain], { encoding: 'utf8' });
+    assert.equal(init.status, 0, init.stderr);
+    const branch = spawnSync('git', ['symbolic-ref', '--short', 'HEAD'], { cwd: plain, encoding: 'utf8' });
+    assert.equal(branch.stdout, 'gitenv-probe\n', 'control: without GIT_ENV a new repository follows the hostile global file');
+    // through sh(): a new repository gets git's own default branch name, not the probe
+    const via = join(dir, 'via-sh');
+    mkdirSync(via);
+    sh(via, 'init', '-q');
+    assert.notEqual(sh(via, 'symbolic-ref', '--short', 'HEAD'), 'gitenv-probe', 'sh() starts git with the system and global git config switched off');
+  } finally {
+    if (saved.nosystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM; else process.env.GIT_CONFIG_NOSYSTEM = saved.nosystem;
+    if (saved.global === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = saved.global;
+  }
+});
 
 test('the numbered site of creating-worktree keeps the sub-change inside the managed directory from a subdirectory of the feature worktree', () => {
   // Regression guard for creating-worktree's own anchoring. Without -C <主仓根>, run from inside
@@ -828,7 +858,7 @@ test('the archive step of finishing-feature carries the checklist into the commi
   const old = 'speccode/features/x';
   const arc = 'speccode/archive/2026-11-30-x-feature';
   const subject = 'docs(speccode): archive feature x';
-  const git = (repo, ...args) => { const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' }); return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
+  const git = (repo, ...args) => { const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: GIT_ENV }); return { status: r.status, out: r.stdout.trim(), err: r.stderr.trim() }; };
   const tree = (repo, path) => sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD', '--', path).split('\n').filter(Boolean).map((p) => p.slice(path.length + 1)).sort();
   const checks = (repo) => [sh(repo, 'ls-tree', 'HEAD', `${arc}/feature.md`), sh(repo, 'ls-tree', 'HEAD', old), sh(repo, 'status', '--porcelain', '--untracked-files=all', '--', old, arc).trim()];
   const passes = (repo) => { const [atNew, atOld, left] = checks(repo); return atNew.includes(`${arc}/feature.md`) && atOld === '' && left === ''; };
@@ -837,6 +867,8 @@ test('the archive step of finishing-feature carries the checklist into the commi
   const copyInto = (repo) => { const r = spawnSync('cp', ['-R', `${old}/.`, `${arc}/`], { cwd: repo, encoding: 'utf8' }); assert.equal(r.status, 0, `cp -R failed: ${r.stderr}`); };
   const withChecklist = (text) => {
     const repo = makeRepo();
+    // registered as soon as the repository exists: a helper that throws while the site is being built must not leave it behind
+    t.after(() => done(repo));
     commitFile(repo, `${old}/feature.md`, text, 'checklist');
     commitFile(repo, `${old}/notes.md`, 'notes\n', 'notes');
     mkdirSync(join(repo, 'speccode', 'archive'));
@@ -848,7 +880,7 @@ test('the archive step of finishing-feature carries the checklist into the commi
   // rejecting hook off
   const rejectCommits = (repo, on) => { sh(repo, 'config', 'core.hooksPath', hooks(repo)); const hook = join(hooks(repo), 'pre-commit'); if (on) writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 }); else rmSync(hook, { force: true }); };
   const done = (repo) => rmSync(repo, { recursive: true, force: true });
-  const start = (text) => { const repo = withChecklist(text); t.after(() => done(repo)); return repo; };
+  const start = (text) => withChecklist(text);
   let repo;
 
   // 1. the target is absent: git mv; add <new>; commit -- <old> <new>; the three checks pass
@@ -1296,13 +1328,24 @@ test('finishing-feature never instructs a pending_operation write, a state write
 // sentences (the review threshold, the record step, the table row) could be dropped with the suite green. Its
 // second review found seven more load-bearing clauses unpinned. So every normative sentence of the section is
 // pinned whole, a prohibition written twice is counted, and each pointer elsewhere is pinned with its verb.
+// #85's review then showed what whole-sentence pins let through: a sentence appended to the end of a step, a paragraph after
+// step 7, a sentence moved out of its step — each passed with every pinned sentence still present. So the section is also
+// rebuilt block by block from its pins: a block must equal its pins joined in reading order, with nothing between or after them.
 test('finishing-feature carries the PR-stage fix path; the checklist convention, the docs and the repo rules point at it', () => {
   const md = landingSkill('finishing-feature');
   const start = md.indexOf('## PR 阶段的修正(归档之后、合并之前)');
-  const end = md.indexOf('## 收尾');
+  const NEXT = '\n## 收尾(PR MERGED 后)\n';   // the whole heading line: a later section whose title opens with these words is not this section's end
+  assert.equal(md.split(NEXT).length, 2, 'the next section has its heading exactly once (the end anchor of this section): a second line with it would end this section early, a missing one leaves the end unanchored');
+  const end = md.indexOf(NEXT, start) + 1;
   assert.ok(md.indexOf('## 单 PR 流程') < start && start < end, 'the section sits between the single-PR flow and the clean-up');
   const section = md.slice(start, end);
   const says = (where, text, kept) => assert.ok(text.includes(kept), `${where} must say: ${kept}`);
+  // a block of the section is exactly its pins joined in reading order, with the separators the text has between them and
+  // the newline that ends it: nothing is added between or after them
+  const rebuilt = (where, from, upTo, pins, glue = '', tail = '\n') => {
+    const block = section.slice(section.indexOf(from), upTo === undefined ? section.length : section.indexOf(upTo));
+    assert.equal(block, pins.join(glue) + tail, `${where} is exactly its pinned sentences, in order, nothing else`);
+  };
 
   // a user's request is not an observed state: it is handled before the table is consulted, and no row carries it
   const REQUEST = '用户在这次调用里明确要求修正(CI 变红 / 评审意见 / 与 trunk 冲突)→ 归档目录存在就不查下表,直接按「PR 阶段的修正」处理;归档目录不存在则告知用户修正路径不适用(清单未归档 → 归档之前的修正走子变更流程;没有清单 → 直接提交到该分支),照常查表。没有用户要求时,命令 MUST NOT 自行进入那条路径。';
@@ -1319,24 +1362,24 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
 
   // the boundary: three conditions, conjunctive, each pinned word for word; beyond it, the command stops and the user picks an exit
   const boundary = section.slice(section.indexOf('### 界限'), section.indexOf('### 步骤'));
-  assert.deepEqual(boundary.split('\n').filter((l) => /^\d\. /.test(l)), [
+  const BOUNDARY_CONDITIONS = [
     '1. 修的是已交付内容自身的缺陷(测试竞态、断言写错、文档笔误、CI 环境差异),或只是与 trunk 同步。',
     '2. 不新增行为、能力、命令、verb 或 tool,不改契约版本,不扩大归档提案写的范围。',
     '3. 改动范围一个提交信息说得清,不需要重新走一遍「实现 + 评审」的循环(第 5 步的评审要求不因这一条豁免)。',
-  ], 'the three conditions of the boundary, word for word');
-  for (const kept of [
-    '### 界限(三条都满足才是小修正)',
+  ];
+  assert.deepEqual(boundary.split('\n').filter((l) => /^\d\. /.test(l)), BOUNDARY_CONDITIONS, 'the three conditions of the boundary, word for word');
+  // the rest of the boundary line by line: the two exits are adjacent lines, the other paragraphs are separated by blank lines
+  const BOUNDARY_REST_PINS = [
     '一看就知道「超出」的信号:需要改提案、规格或主规格;需要新增依赖、hook 事件或 config 字段;一轮评审之后仍要大改。',
     '任一条不满足 → MUST NOT 在本 PR 里修:停下,向用户说明超出在哪,请用户决定走哪条出路:',
     '- **先合并,再另开 feature**:PR 能合并时可用——已交付的内容随 PR 合入,超出的部分另开 feature。',
-    '- **暂缓本 PR,按正常子变更流程处理**:撤销归档是用户的手工路径(用户要求时代理可以代跑这些 git 命令),「PR 阶段的修正」MUST NOT 代做',
-    '关闭 PR → `mkdir -p <feature worktree 根>/speccode/features` 与 `git -C <feature worktree 根> mv speccode/archive/<归档日期>-<父 slug>-feature speccode/features/<父 slug>`(路径限定提交,如 `docs(speccode): unarchive feature <父 slug>`)',
-    '→ 此后与归档之前相同:creating-worktree … finishing-worktree 做新的子变更 → 重跑本命令(重新门禁、归档、建 PR)。',
-    '停下时本次修正已有提交(合并提交或修正提交)而用户决定不要它们 → 先 `git -C <feature worktree 根> log --oneline --first-parent <BASE>..HEAD` 让用户看到将退掉的是哪些提交(`<BASE>` 是第 1 步记下的 HEAD;`--first-parent` 不列合并带进来的 trunk 提交),再核对这些提交都还没推送(本轮的提交到第 7 步才推送):`git -C <feature worktree 根> rev-parse --verify --quiet origin/<feature 分支>` 只看退出码——非 0 = 分支从没推过,没有已推送的提交;0 → `git -C <feature worktree 根> log --oneline <BASE>..origin/<feature 分支>` 列出其中已在远端的提交,非空 → MUST NOT 退(那是改写已推送的历史),只能追加提交。核对通过再 `git -C <feature worktree 根> reset --keep <BASE>`:退掉的就是列出的提交,工作区里未提交的无关改动保留在工作区——已暂存的会变成未暂存,内容不丢;MUST NOT `reset --hard`——它会连带丢掉用户其它已跟踪文件的未提交改动。',
-    '被 git 拒绝(`Entry … not uptodate` / `would be overwritten by merge`,什么都不改)= 工作区里有改动了这些提交也改过的文件的未提交改动——先分清是谁的:本次修正自己的半成品 → 按路径另存之后丢弃,或直接丢弃(另存同第 2 步 abort 前的做法;丢弃:编号 feature 的 worktree 里可以 `git -C <feature worktree 根> restore --staged --worktree .`,旧式集成分支只 `git -C <主仓根> restore --staged --worktree -- <那些路径>`,MUST NOT 不带路径地 restore 整个检出;从未 `git add` 的新文件 restore 碰不到,丢弃时一并删掉或另存),用户的改动 → 停下问用户;处理完重跑 `reset --keep <BASE>`。停下时本次修正的改动还在工作区(未提交)→ 同样问用户留还是丢。',
-  ]) says('the boundary', boundary, kept);
+    '- **暂缓本 PR,按正常子变更流程处理**:撤销归档是用户的手工路径(用户要求时代理可以代跑这些 git 命令),「PR 阶段的修正」MUST NOT 代做——关闭 PR → `mkdir -p <feature worktree 根>/speccode/features` 与 `git -C <feature worktree 根> mv speccode/archive/<归档日期>-<父 slug>-feature speccode/features/<父 slug>`(路径限定提交,如 `docs(speccode): unarchive feature <父 slug>`)→ 此后与归档之前相同:creating-worktree … finishing-worktree 做新的子变更 → 重跑本命令(重新门禁、归档、建 PR)。',
+    '停下时本次修正已有提交(合并提交或修正提交)而用户决定不要它们 → 先 `git -C <feature worktree 根> log --oneline --first-parent <BASE>..HEAD` 让用户看到将退掉的是哪些提交(`<BASE>` 是第 1 步记下的 HEAD;`--first-parent` 不列合并带进来的 trunk 提交),再核对这些提交都还没推送(本轮的提交到第 7 步才推送):`git -C <feature worktree 根> rev-parse --verify --quiet origin/<feature 分支>` 只看退出码——非 0 = 分支从没推过,没有已推送的提交;0 → `git -C <feature worktree 根> log --oneline <BASE>..origin/<feature 分支>` 列出其中已在远端的提交,非空 → MUST NOT 退(那是改写已推送的历史),只能追加提交。核对通过再 `git -C <feature worktree 根> reset --keep <BASE>`:退掉的就是列出的提交,工作区里未提交的无关改动保留在工作区——已暂存的会变成未暂存,内容不丢;MUST NOT `reset --hard`——它会连带丢掉用户其它已跟踪文件的未提交改动。被 git 拒绝(`Entry … not uptodate` / `would be overwritten by merge`,什么都不改)= 工作区里有改动了这些提交也改过的文件的未提交改动——先分清是谁的:本次修正自己的半成品 → 按路径另存之后丢弃,或直接丢弃(另存同第 2 步 abort 前的做法;丢弃:编号 feature 的 worktree 里可以 `git -C <feature worktree 根> restore --staged --worktree .`,旧式集成分支只 `git -C <主仓根> restore --staged --worktree -- <那些路径>`,MUST NOT 不带路径地 restore 整个检出;从未 `git add` 的新文件 restore 碰不到,丢弃时一并删掉或另存),用户的改动 → 停下问用户;处理完重跑 `reset --keep <BASE>`。停下时本次修正的改动还在工作区(未提交)→ 同样问用户留还是丢。',
+    'MUST NOT 借修正扩大范围。',
+  ];
+  for (const kept of ['### 界限(三条都满足才是小修正)', ...BOUNDARY_REST_PINS]) says('the boundary', boundary, kept);
 
-  // the fifteen pinned sentences of step 2, in reading order; the step must equal their concatenation (see below)
+  // the fifteen pinned sentences of step 2, in reading order; the step must equal its concatenation (rebuilt below, like every other block)
   const STEP2_PINS = [
     '2. **修正**:在 feature worktree 里改。与 trunk 同步时做合并:`git -C <feature worktree 根> pull --no-rebase --no-autostash origin <default-branch>`(显式 `--no-autostash`:用户配置了 autostash 时,合并会先把未提交的改动挪走,与合并重叠时留下带冲突标记的文件和一条 stash)。',
     '`pull` 以非零退出而 `MERGE_HEAD` 不在(`git -C <feature worktree 根> rev-parse --verify --quiet MERGE_HEAD` 退出码非 0)= 这次 pull 没有正常结束(冲突停下时 `MERGE_HEAD` 在、退出码 1;快进与干净合并退出码 0),MUST NOT 当作已同步继续到第 3 步;检出未必原样(例如检出过程中过滤器(如 LFS)失败时会留下半途的改动,重跑还可能再改),以 `git -C <feature worktree 根> status --porcelain` 为准。',
@@ -1354,11 +1397,17 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '合并开着时停下(冲突解决不了 / 超出界限)→ 先按上面的命令核对索引、无关文件同样先移出,再 `git -C <feature worktree 根> merge --abort`,MUST NOT 在 `MERGE_HEAD` 状态下离开;abort 被拒(`Entry … not uptodate`,什么都不改)= 这些文件上还有没 `git add` 的改动:要留的先用下面的命令另存、再 `git restore` 掉,不要的直接 `git restore` 掉,再 abort;abort 会连同解决冲突与修正的已暂存改动一起丢弃(从未 `git add` 的新文件会留在检出里),要留作新子变更起点的,abort 前先另存(新增的文件先 `git add`,否则不进补丁):`git -C <feature worktree 根> diff --binary HEAD -- <修正涉及的路径> > "$(mktemp -d)"/pr-stage-fix.patch`(补丁放在 worktree 之外的一次性目录里,路径告诉用户)。',
     'MUST NOT rebase 或以任何方式改写已推送的历史,一律追加提交。',
   ];
-  // the seven steps, every load-bearing clause whole
-  for (const kept of [
+
+  // the lead-in and the seven steps, every load-bearing clause whole and in reading order. Each block's pins are one array:
+  // spread into the includes list (the readable failure — which sentence is missing) and rebuilt below (the strict one —
+  // nothing between or after them). The pins carry what the sentences alone did not: the dashes and the colon between two
+  // sentences, and the fence lines of step 6
+  const INTRO_PINS = [
     '清单归档之后、PR 合并之前,CI 变红、评审要求修改或与 trunk 冲突时,按本节处理。',
     '它由用户发起(「CI 红了,修一下」「合一下 main」);命令自己 MUST NOT 因为 PR 开着就进入本节——轮询只管等合并。',
     '本节始终在 feature 的检出里运行。',
+  ];
+  const STEP1_PINS = [
     '1. **前提**:本节在「前置」之后运行(`<主仓根>`、`<feature 分支>`、`<父 slug>`、`<default-branch>` 已绑定)。',
     '`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`;',
     '归档目录 `speccode/archive/<归档日期>-<父 slug>-feature/` 存在(`<归档日期>` = 归档目录名里的日期,即归档那天,按「以 `-<父 slug>-feature` 结尾」找到它,不预设是哪一天),并重跑「归档清单」的后三条核对命令(`<YYYY-MM-DD>` 即 `<归档日期>`):任一条不符 → 归档没有完成,报告并停止,MUST NOT 在没完成的归档上做修正。',
@@ -1366,32 +1415,54 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
     '`<PR 号>` 取号同「收尾」第 1 步(`gh pr list --head <feature 分支> --state all` / `glab mr list --source-branch <feature 分支> --all`),取不到则省略。',
     '动手前记下 `<BASE>`(评审与放弃时的起点):`git -C <feature worktree 根> rev-parse HEAD`。',
     '检出有未提交改动 → 报告并停止:编号 feature 查整个 worktree(`git -C <feature worktree 根> status --porcelain` 非空);旧式集成分支查归档目录(`git -C <主仓根> status --porcelain -- speccode/archive/<归档日期>-<父 slug>-feature` 非空——归档之后清单不在 `speccode/features/` 下,「门禁」一节的护栏对它是空检查)。',
-    ...STEP2_PINS,
+  ];
+  const STEP3_PINS = [
     '3. **测试**:全量——',
     '测试命令先读归档清单「约定」段里 `/speccode:testing` 确认写回的「测试命令」与「测试来源」,没有再按标记文件探测(探测表见 `/speccode:testing`,与 finishing-worktree 的测试门禁同一张表;均无 → 询问用户或明确跳过)。',
     '本机全量失败 → 继续修(测试通过后修正按第 4 步提交),或按界限停下;不推送。',
     '与本机平台相关的失败(例如只在 Linux CI 上出现的竞态)本机绿不算数:能在目标平台复现 → 在那里复跑确认;复现不了 → 推送后以 CI 为准,CI 仍红 → 用户再发起,重走本节。',
+  ];
+  const STEP4_PINS = [
     '4. **提交**:不写记录的纯同步第 4 步没有要做的提交(合并提交已在第 2 步结束合并时落地),直接到第 5 步。其余与记录同一次提交——先按第 6 步在归档清单里写好记录,再用第 6 步的提交命令(修正涉及的路径 + 归档清单)提交,MUST NOT 先单独提交修正再补记录;结束合并的提交(`commit --no-edit`,见第 2 步)除外。',
     '提交信息写明是 PR 阶段的修正与原因;',
-    'trailer 的含义是「一个子变更经 finishing-worktree 落地」,清单里没有对应的行。',
+    'MUST NOT 带 `Speccode-Sub` trailer——trailer 的含义是「一个子变更经 finishing-worktree 落地」,清单里没有对应的行。',
+  ];
+  const STEP5_PINS = [
     '5. **评审**:修正动了引擎代码(`lib/`、`bin/`)、命令正文(`skills/`、`references/`)、hook 配置(`hooks/`)或任何用户可见行为 → 推送前 MUST 经 `/speccode:requesting-code-review`(范围 = 修正的提交,BASE 用第 1 步记下的那个;',
     '有合并提交时范围用 `git log --first-parent <BASE>..HEAD` 列出,并让审查者用 `git show --cc <合并提交>` 只看解决冲突的部分——合进来的 trunk 提交不在范围内);',
     '删除、跳过或放宽测试的修正视同改变用户可见行为(改的是 CI 接受什么);其余只动测试与文档 → 不强制,由用户在 PR 里审。',
     '评审要求修补 → 修补再提交一次(同第 6 步的提交命令),记录在那个提交里改准。',
-    '6. **记录(与修正的提交一起落盘,路径限定;合并提交除外)**:第 4 步已随修正提交落盘的记录不重复写;只有修正是合并提交、没有别的修正、且它改动了本 feature 交付的内容时,才在这里单独成一个只改清单的提交(路径限定)。修正改动了本 feature 交付的内容 → 在归档清单的「变更记录」追加一条已确认条目',
+  ];
+  // step 6 runs over five lines: its paragraph, the fenced commit command (the fence lines included), and the closing line
+  const STEP6_PINS = [
+    '6. **记录(与修正的提交一起落盘,路径限定;合并提交除外)**:第 4 步已随修正提交落盘的记录不重复写;只有修正是合并提交、没有别的修正、且它改动了本 feature 交付的内容时,才在这里单独成一个只改清单的提交(路径限定)。修正改动了本 feature 交付的内容 → 在归档清单的「变更记录」追加一条已确认条目——',
     '`- [x] (<子 slug>) <YYYY-MM-DD> PR 阶段的修正:<改了什么、为什么、影响谁>(PR #<号>)`(`<YYYY-MM-DD>` 是写记录的当天;`<PR 号>` 未知时省略括号,提交信息里连同 `for #<PR 号>`),修的是某个子变更交付的内容就带该子变更的标签,否则不带标签(feature 级);',
     '条目直接写 `- [x]`——它表示修正由用户发起,不是逐条确认。',
     '只与 trunk 同步、没有改本 feature 交付的内容(包括只解决冲突)时不写。',
     '修正不止一个提交时记录随最后一个落盘;修正是合并提交时(同步 trunk 出现冲突)合并提交本身不带记录,记录落在它之后的最后一个修正提交里。',
     '`CHANGELOG.md` 里本 feature 的条目若因修正变得不准确,在同一个提交里改准。',
-    'git -C <feature worktree 根> commit -m "<fix|refactor|docs|test|chore>: <一句话>(PR-stage fix for #<PR 号>)" -- <修正涉及的路径> speccode/archive/<归档日期>-<父 slug>-feature/feature.md',
     '提交命令(新增的文件先 `git -C <feature worktree 根> add <新文件>`——路径限定提交不收未跟踪文件,会报 `pathspec … did not match any file(s) known to git`):',
+    '\n   ```bash\n   ',
+    'git -C <feature worktree 根> commit -m "<fix|refactor|docs|test|chore>: <一句话>(PR-stage fix for #<PR 号>)" -- <修正涉及的路径> speccode/archive/<归档日期>-<父 slug>-feature/feature.md',
+    '\n   ```\n   ',
     '只写记录(没有别的修正)时 `<修正涉及的路径>` 留空。',
+  ];
+  const STEP7_PINS = [
     '7. **推送与回到等待**:推送前把修正的提交(范围)与记录条目呈给用户过目——用户发起的是「修一下」,不是「推这个」。',
-    '`git -C <主仓根> push origin <feature 分支>`(PR 尚未建 → 不推送,推不推由「单 PR 流程」的菜单决定);PR 正文需要时补充说明;然后重跑本命令(`--resume` 同)',
+    '`git -C <主仓根> push origin <feature 分支>`(PR 尚未建 → 不推送,推不推由「单 PR 流程」的菜单决定);PR 正文需要时补充说明;然后重跑本命令(`--resume` 同):',
     'PR 仍开 → 按 head 查 PR 时推送后 GitHub 的 mergeability 要隔几秒才重算,`CONFLICTING` 时隔几秒重查 2–3 次再判定,回到「单 PR 流程」第 5 项的轮询;',
     'PR 已关闭 → 推送后提示用户重开 PR(或另建)再重跑,免得用户以为修正失败了;',
     'PR 尚未建 → 由「单 PR 流程」的菜单接手。',
+  ];
+  for (const kept of [
+    ...INTRO_PINS,
+    ...STEP1_PINS,
+    ...STEP2_PINS,
+    ...STEP3_PINS,
+    ...STEP4_PINS,
+    ...STEP5_PINS,
+    ...STEP6_PINS,
+    ...STEP7_PINS,
   ]) says('the fix path', section, kept);
   assert.equal(section.split('\n').filter((l) => /^\d\. \*\*/.test(l)).length, 7, 'the fix path has seven steps');
   // step 2 in order: conflicts are resolved in the worktree, the merge result is defined (AUTO_MERGE, --no-renames),
@@ -1405,28 +1476,46 @@ test('finishing-feature carries the PR-stage fix path; the checklist convention,
   for (const m of marks) assert.equal(step2.split(m).length - 1, 1, `exactly once in step 2: ${m}`);
   assert.deepEqual(at, [...at].sort((a, b) => a - b), 'step 2 defines the merge result before it compares the index, takes unrelated files out before it concludes the merge, and checks again before it aborts');
   assert.ok(!step2.includes('测试失败'), 'test failures come after the merge was concluded, so step 2 never aborts for them');
-  // step 2 is exactly its fifteen pinned sentences, in this order, with nothing added between or after them —
-  // not even a continuation line or a paragraph under the step: everything from the step's first line up to step 3
-  // must equal the concatenation. A sentence that is added, dropped or reworded — a config write in any spelling,
-  // a rebase, a retry loop, "treat it as synced" — turns the suite red. (The first review round found that two
-  // negative assertions let a config write through in another spelling or at the end of the step, and that
-  // whole-sentence pins alone let a contrary sentence stand next to the one it contradicts.)
+  // step 2, the first block rebuilt (#85): it is exactly its fifteen pinned sentences, in this order, with nothing added
+  // between or after them — not even a continuation line or a paragraph under the step. A sentence that is added, dropped or
+  // reworded — a config write in any spelling, a rebase, a retry loop, "treat it as synced" — turns the suite red. (The first
+  // review round found that two negative assertions let a config write through in another spelling or at the end of the step,
+  // and that whole-sentence pins alone let a contrary sentence stand next to the one it contradicts.)
   const step2Block = section.slice(section.indexOf('2. **修正**'), section.indexOf('3. **测试**'));
   assert.equal(step2Block, STEP2_PINS.join('') + '\n', 'step 2 is exactly its pinned sentences, in order, nothing else');
+  // every other block the same way: the lead-in, the three conditions and the four blocks of the boundary, steps 1 and
+  // 3–7. Step 7 runs to the end of the section, so a paragraph after it is seen. The three heading lines belong to
+  // the blocks that end at them, and the section has to open with its own heading and the lead-in — nothing can be
+  // slipped under a heading or appended to it either
+  assert.ok(section.startsWith('## PR 阶段的修正(归档之后、合并之前)\n\n清单归档之后'), 'the section opens with its heading and the lead-in, nothing else');
+  rebuilt('the lead-in of the section', '清单归档之后', '1. 修的是已交付内容', INTRO_PINS, '', '\n\n### 界限(三条都满足才是小修正)\n\n');
+  rebuilt('the three conditions of the boundary', '1. 修的是已交付内容', '\n\n一看就知道', BOUNDARY_CONDITIONS, '\n', '');
+  rebuilt('the signals and the stop of the boundary', '一看就知道', '- **先合并', BOUNDARY_REST_PINS.slice(0, 2), '\n\n', '\n\n');
+  rebuilt('the two exits of the boundary', '- **先合并', '停下时本次修正已有提交', BOUNDARY_REST_PINS.slice(2, 4), '\n', '\n\n');
+  rebuilt('the way back of the boundary', '停下时本次修正已有提交', 'MUST NOT 借修正扩大范围。', BOUNDARY_REST_PINS.slice(4, 5), '', '\n\n');
+  rebuilt('the closing prohibition of the boundary', 'MUST NOT 借修正扩大范围。', '1. **前提**', BOUNDARY_REST_PINS.slice(5, 6), '', '\n\n### 步骤\n\n');
+  rebuilt('step 1', '1. **前提**', '2. **修正**', STEP1_PINS);
+  rebuilt('step 3', '3. **测试**', '4. **提交**', STEP3_PINS);
+  rebuilt('step 4', '4. **提交**', '5. **评审**', STEP4_PINS);
+  rebuilt('step 5', '5. **评审**', '6. **记录', STEP5_PINS);
+  rebuilt('step 6', '6. **记录', '7. **推送', STEP6_PINS);
+  rebuilt('step 7 to the end of the section', '7. **推送', undefined, STEP7_PINS, '', '\n\n');
   // the exits of the sync pull in reading order: the pull command; the refused pull (non-zero exit and no
   // MERGE_HEAD — not synced: rerun under octopus, otherwise report) with its probe, its config probe, its rerun
-  // and its fallback; only then the stopped merge (MERGE_HEAD still there)
+  // and its fallback; only then the stopped merge (MERGE_HEAD still there). The rebuild of step 2 holds the same order:
+  // its pins are in reading order
   const exits = ['(显式 `--no-autostash`', '`pull` 以非零退出而 `MERGE_HEAD` 不在(', 'rev-parse --verify --quiet MERGE_HEAD` 退出码非 0', 'config --get pull.twohead` 输出 `octopus`', '-c pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`', 'MUST NOT 改用户的配置', '停下请用户处理(', '`pull` 之后 `MERGE_HEAD` 还在('].map((m) => step2.indexOf(m));
   assert.ok(exits.every((i) => i !== -1), 'step 2 names the refused pull, its probe, the config probe, the rerun and the fallback, before the stopped merge');
   assert.deepEqual(exits, [...exits].sort((a, b) => a - b), 'in reading order: the pull, the refused pull (probe, config probe, rerun, fallback), then the stopped merge');
-  // pull.twohead appears in the skill only as the probe (a read) and the one-command override — never a config
-  // write, in step 2 or anywhere else: the other steps are pinned by whole sentences, which let a sentence appended
-  // at the end of a step through, so the key is whitelisted over the whole file
+  // pull.twohead appears in the skill only as the probe (a read) and the one-command override — never a config write. The
+  // rebuilds cover the fix-path section; this whitelist covers the whole file: the guardrails and the other sections are
+  // pinned by whole sentences, which would let a sentence appended to them through
   const twohead = [...md.matchAll(/pull\.twohead[^`]*`/g)].map((m) => m[0]);
   assert.deepEqual(twohead, ['pull.twohead`', 'pull.twohead=recursive pull --no-rebase --no-autostash origin <default-branch>`'], 'pull.twohead is read and overridden for one command, never written — anywhere in the skill');
   assert.equal(countIn(section, 'merge --abort'), 2, 'merge --abort is named once as the prohibition against aborting to clean the index and once as the exit for an open merge that cannot be concluded — never as a way out of a test failure elsewhere');
 
-  // three prohibitions are written in the section and again in the guardrails: both copies must stay
+  // three prohibitions are written in the section and again in the guardrails: both copies must stay (the section's copy is
+  // one of the rebuilt pins, so a contrary copy cannot be added beside it)
   for (const twice of ['MUST NOT 带 `Speccode-Sub` trailer', 'MUST NOT rebase 或以任何方式改写已推送的历史', 'MUST NOT 借修正扩大范围']) {
     assert.equal(countIn(section, twice), 1, `one copy in the section: ${twice}`);
     assert.equal(countIn(md, twice), 2, `written in the section and again in the guardrails: ${twice}`);
@@ -1550,11 +1639,9 @@ test('the sync pull of the PR-stage fix path: octopus refuses it without leaving
     'git -C <feature worktree 根> status --porcelain',
   ], 'the commands of the refused pull, as the section lists them');
   const [PROBE, , CONFIG, RERUN, STATUS] = commands;
-  // every git process of this rehearsal runs with the system and global git config switched off, unless a scenario
-  // brings its own global file: what a scenario is about must not depend on the developer's own pull.twohead,
-  // pull.rebase or init.defaultBranch
-  const NO_GLOBAL = { GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
-  const GIT_ENV = { ...process.env, ...NO_GLOBAL };
+  // every git process of this rehearsal runs with the system and global git config switched off (GIT_ENV from the shared
+  // helpers), unless a scenario brings its own global file: what a scenario is about must not depend on the developer's
+  // own pull.twohead, pull.rebase or init.defaultBranch
   // a command of the section with its placeholders bound: exit status and output (stdout and stderr, not trimmed)
   const text = (repo, cmd, env = {}) => {
     const bound = cmd.replaceAll('<feature worktree 根>', repo).replaceAll('<default-branch>', 'main');
@@ -1746,11 +1833,32 @@ test('the sync pull of the PR-stage fix path: octopus refuses it without leaving
   assert.equal(text(c, PROBE).status, 0, 'a merge is open, not a rebase');
   assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n');
   status(c, 'merge', '--abort');
+  // 13. pull.rebase=true under octopus: the sync pull is refused; the rerun — its own --no-rebase beats the configured
+  //     rebase — stops on the merge conflict with MERGE_HEAD there, not inside a rebase. Control first: the same pull
+  //     without --no-rebase does stop inside a rebase — the configured rebase is in effect, and the flag is what deflects it
+  s = site(true); c = s.c; feat(c, 'feat 1', 'line 10'); status(c, 'config', 'pull.rebase', 'true');
+  const h13 = head(c);
+  r = text(c, 'git -C <feature worktree 根> pull --no-autostash origin <default-branch>');
+  assert.equal(r.status, 1, 'the control pull stops on the conflict');
+  assert.ok(existsSync(status(c, 'rev-parse', '--path-format=absolute', '--git-path', 'rebase-merge')), 'the control pull stops inside a rebase');
+  status(c, 'rebase', '--abort');
+  assert.equal(head(c), h13, 'the control leaves the branch where it was');
+  r = text(c, PULL);
+  assert.equal(r.status, 2);
+  assert.equal(text(c, CONFIG).out, 'octopus\n');
+  r = text(c, RERUN);
+  assert.equal(r.status, 1, 'the rerun stops on the merge conflict');
+  assert.equal(text(c, PROBE).status, 0, 'a merge is open, not a rebase');
+  assert.ok(!existsSync(status(c, 'rev-parse', '--path-format=absolute', '--git-path', 'rebase-merge')), 'no rebase is in progress');
+  assert.equal(raw(c, 'status', '--porcelain'), 'UU a.txt\n');
+  status(c, 'merge', '--abort');
 });
 
-function landingRepo() {
+function landingRepo(t) {
   // main checkout on trunk + a numbered feature worktree with a checklist + a sub-change worktree
   const repo = realpathSync(makeRepo());
+  // removed when the test ends, also when an assertion fails
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   const mainRoot = dirname(sh(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'));
   assert.equal(mainRoot, repo);
@@ -1778,8 +1886,8 @@ function landingRepo() {
   return { repo, trunk, mainRoot, feature, sub, slug, subSlug, featureWt, subWt };
 }
 
-test('landing a sub-change: squash with the Speccode-Sub trailer inside the feature worktree, then exact detection and the checklist write-back', () => {
-  const { repo, trunk, mainRoot, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo();
+test('landing a sub-change: squash with the Speccode-Sub trailer inside the feature worktree, then exact detection and the checklist write-back', (t) => {
+  const { repo, trunk, mainRoot, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo(t);
   const landed = (ref) => sh(ref, 'log', `--grep=^Speccode-Sub: ${sub}$`, '--format=%h');
   // before: no trailer on the feature branch; the sub-change branch is an ancestor (not landed)
   assert.equal(landed(featureWt), '', 'nothing landed yet');
@@ -1820,11 +1928,10 @@ test('landing a sub-change: squash with the Speccode-Sub trailer inside the feat
   assert.ok(!existsSync(subWt), 'the sub-change worktree is gone');
   assert.ok(existsSync(featureWt), 'the feature worktree stays');
   sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature);
-  rmSync(repo, { recursive: true, force: true });
 });
 
-test('the old landing form is refused by git when the feature is checked out in its own worktree', () => {
-  const { repo, trunk, feature, featureWt } = landingRepo();
+test('the old landing form is refused by git when the feature is checked out in its own worktree', (t) => {
+  const { repo, trunk, feature, featureWt } = landingRepo(t);
   const r = spawnSync('git', ['checkout', feature], { cwd: repo, encoding: 'utf8' });
   assert.notEqual(r.status, 0, 'git refuses to check out a branch that is held by another worktree');
   assert.match(r.stderr, /already (?:checked out|used by worktree) at/,
@@ -1832,11 +1939,10 @@ test('the old landing form is refused by git when the feature is checked out in 
   assert.equal(sh(repo, 'rev-parse', '--abbrev-ref', 'HEAD'), trunk, 'the main checkout is unchanged');
   sh(repo, 'worktree', 'remove', '--force', join(repo, '.speccode', 'worktrees', 'worktree', 'a1b2c3d4-cart'));
   sh(repo, 'worktree', 'remove', '--force', featureWt); sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', 'worktree/a1b2c3d4-cart');
-  rmSync(repo, { recursive: true, force: true });
 });
 
-test('the finishing-feature gate: every row done or cancelled, every done row with its trailer; the four cases and the empty table', () => {
-  const { repo, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo();
+test('the finishing-feature gate: every row done or cancelled, every done row with its trailer; the four cases and the empty table', (t) => {
+  const { repo, feature, sub, slug, subSlug, featureWt, subWt } = landingRepo(t);
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   const sibling = 'worktree/a1b2c3d4-cart2';
   const siblingSlug = 'a1b2c3d4-cart2';
@@ -1933,7 +2039,6 @@ test('the finishing-feature gate: every row done or cancelled, every done row wi
   assert.equal(sh(featureWt, 'status', '--porcelain', '--untracked-files=all', '--', `speccode/features/${slug}`, `speccode/archive/2026-11-30-${slug}-feature`), '', 'nothing is left under the two paths');
   sh(repo, 'worktree', 'remove', '--force', subWt); sh(repo, 'worktree', 'remove', '--force', featureWt);
   sh(repo, 'branch', '-D', feature); sh(repo, 'branch', '-D', sub);
-  rmSync(repo, { recursive: true, force: true });
 });
 
 // ---- testing: the test-branch loop (prose guards + a rehearsal in a real repo) ----
@@ -1945,8 +2050,10 @@ function testingSkill() {
 // the git and engine behaviour the testing command prescribes, modelled on a real repo:
 // main checkout on trunk + a numbered feature worktree (checklist only, no registry) + two
 // sub-change worktrees with one commit each; everything lives under the default worktree_dir
-function testingRepo() {
+function testingRepo(t) {
   const repo = realpathSync(makeRepo());
+  // removed when the test ends, also when an assertion fails
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   const wtDir = join(repo, '.speccode', 'worktrees');
   const feature = 'feature/a1b2c3d4-checkout-flow';
@@ -2227,10 +2334,10 @@ test('the checklist template pre-seeds the test conventions and the finishing ro
   assert.ok(changelog.includes('/speccode:testing') && changelog.includes('onTestMerged'), 'CHANGELOG announces testing and its events in the sections newer than 0.8.0');
 });
 
-test('the test-branch loop in a real repo: real merges keep history, a re-merge after a fix is clean, a conflict aborts cleanly, rebuild and clean', () => {
-  const r = testingRepo();
+test('the test-branch loop in a real repo: real merges keep history, a re-merge after a fix is clean, a conflict aborts cleanly, rebuild and clean', (t) => {
+  const r = testingRepo(t);
   const { repo, trunk, wtDir, feature, cart, pay, cartWt, featureWt } = r;
-  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
   const testBranch = `test/${trunk}`;
   const testWt = join(wtDir, 'test');
   // the test worktree is created with the anchored form, on top of trunk, never registered in state
@@ -2342,7 +2449,6 @@ test('the test-branch loop in a real repo: real merges keep history, a re-merge 
   assert.notEqual(run(repo, 'rev-parse', '--verify', '--quiet', testBranch).status, 0, 'the test branch is gone');
   for (const w of [cartWt, r.payWt, giftWt, giftBWt, featureWt]) sh(repo, 'worktree', 'remove', '--force', w);
   for (const b of [cart, pay, gift, giftB, feature]) sh(repo, 'branch', '-D', b);
-  rmSync(repo, { recursive: true, force: true });
 });
 
 // ---- checklist-status: change records, confirmation gates and the location-aware status (guards + rehearsals) ----
@@ -2566,7 +2672,7 @@ test('testing guides the feature-only path by the remaining planned rows, exactl
 
 test('change records in a real repo: entries are read from the 变更记录 section only, attributed by their bracket tag, and the two gates block or pass accordingly', () => {
   const repo = realpathSync(makeRepo());
-  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   const wtDir = join(repo, '.speccode', 'worktrees');
   const feature = 'feature/a1b2c3d4-checkout-flow';
@@ -2646,7 +2752,7 @@ test('change records in a real repo: entries are read from the 变更记录 sect
 
 test('in-flight features are the local branches that carry a checklist, wherever status runs: discovery, progress and the position rule', () => {
   const repo = realpathSync(makeRepo());
-  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  const run = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8', env: GIT_ENV });
   const trunk = runCli(repo, 'default-branch', '--cwd', repo).json.branch;
   const wtDir = join(repo, '.speccode', 'worktrees');
   const A = 'feature/a1b2c3d4-checkout-flow';
