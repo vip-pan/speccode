@@ -24,7 +24,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| b423e8c4-codex-worktree-adapter | worktree/b423e8c4-codex-worktree-adapter | — | in_progress | 生成 Codex 专用技能，解析 Codex worktree 位置和分支前缀，验证命名规则。 |
+| b423e8c4-codex-worktree-adapter | worktree/b423e8c4-codex-worktree-adapter | — | done | 生成 Codex 专用技能，解析 Codex worktree 位置和分支前缀，验证命名规则。 |
 | b423e8c4-codex-worktree-lifecycle | — | b423e8c4-codex-worktree-adapter | planned | 适配父子创建与收尾、清单关联和安全清理，验证完整流程。 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
