@@ -266,12 +266,12 @@ speccode 不保存状态文件;会话记忆已退役。命令需要的关于需�
 
 ### 多宿主安装入口表
 
-Claude Code 是主宿主;另外五个宿主从同一个仓库安装(指向共享 `skills/` 的薄 adapter)。标注「未验证」的条目尚未在真机上验证——总览表与各宿主映射文档见 `references/host-mapping/README.md`。
+Claude Code 是主宿主;另外五个宿主从同一个仓库安装(以共享 `skills/` 为源的薄 adapter)。标注「未验证」的条目尚未在真机上验证——总览表与各宿主映射文档见 `references/host-mapping/README.md`。
 
 | 宿主 | 入口 | 映射 | 状态 |
 |---|---|---|---|
 | Claude Code | marketplace | 原生 | 主宿主,持续 dogfood |
-| Codex | `.codex-plugin/plugin.json` | `references/host-mapping/codex.md` | 安装未验证 |
+| Codex | `node scripts/stage-codex.mjs <new-dir>` | `references/host-mapping/codex.md` | CLI 本地预览安装已验证；工作树流程暂不可用 |
 | Kimi Code | `.kimi-plugin/plugin.json` | manifest `skillInstructions` + 映射文档 | 安装未验证 |
 | ZCode | `.zcode-plugin/plugin.json`(官方六键形态) | `references/host-mapping/zcode.md` | manifest schema / 安装通路 / skill frontmatter 已验证(2026-09-17);工具名未验证 |
 | OpenCode | `.opencode/INSTALL.md` | `references/host-mapping/opencode.md` | 未验证 |

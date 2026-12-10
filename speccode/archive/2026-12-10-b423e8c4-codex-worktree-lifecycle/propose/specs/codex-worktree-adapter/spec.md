@@ -1,0 +1,68 @@
+## MODIFIED Requirements
+
+### Requirement: Codex 独立安装产物
+
+生成器 SHALL 在显式指定的新目录中生成可通过 Codex 本地 marketplace 安装的发行物。该产物从共享 skills 单向生成，保留伴生资源并携带独立的 Codex 适配器；产物 MUST 接线 Codex 独有的创建、收尾、状态、测试、重置及子变更文档身份校验；归属无法确认时不得回退到编号式编排。源码中的共享 skills、非 Codex 入口、npm 与引擎契约 MUST NOT 因此改变。
+
+#### Scenario: 独立生成与安装
+
+- **WHEN** 从源码检出为 Codex 生成本地 marketplace 并安装 speccode
+- **THEN** Codex 发现共享 skills 及它们的伴生资源，安装副本含 Codex 解析器，源码与非 Codex 安装不变
+
+#### Scenario: 拒绝覆盖
+
+- **WHEN** 生成目标已存在
+- **THEN** 生成器失败且不改动已有文件
+
+### Requirement: Codex 原生工作树设置
+
+Codex 解析器 SHALL 使用 Codex app-server 不带 cwd 读取的宿主级 Desktop 设置和有效 Codex Home，解析工作树根与分支前缀；不得加载仓库层覆盖，不得读取 speccode 的 `worktree_dir`，也不得将未知或无效的宿主设置静默替换为默认值。读取失败 MUST 停止且不得打印完整用户配置。解析操作 MUST NOT 创建 Git 分支或工作树。
+
+#### Scenario: 默认设置和覆盖
+
+- **WHEN** Codex 原生设置未覆盖工作树根或分支前缀
+- **THEN** 使用有效 Codex Home 下的 worktrees 与原生默认分支前缀；设置显式覆盖时以宿主值为准
+
+#### Scenario: 工作目录不改变设置来源
+
+- **WHEN** 在已信任且含有 Desktop 设置覆盖的仓库检出中解析设置
+- **THEN** 仍以宿主级设置为准，与在该仓库其他工作树调用时一致
+
+#### Scenario: 非法设置
+
+- **WHEN** 宿主读取失败、工作树根非绝对路径，或原生分支前缀无法组成有效 Git 分支名
+- **THEN** 解析失败而不回退到 speccode 目录或编号分支
+
+## ADDED Requirements
+
+### Requirement: Codex 工作树归属和创建
+
+Codex 安装产物 SHALL 按原生根和宿主配置的原生前缀创建 feature 和 child。Codex 根不是所有权依据。管理范围 MUST 由当前 Git 仓库内与精确检出路径、完整本地分支绑定的自有标记限定；子变更路由另外 MUST 匹配父分支上已提交清单的完整分支列。不采用、覆盖或清理现有的同名前缀分支、宿主工作树或无法校验的旧位置。子变更以无前缀的合法标题 slug 编址文档，不从分支名分割推导。
+
+#### Scenario: 自定义前缀与并行情形
+
+- **WHEN** Codex 配置空前缀或多段前缀，并启动两个有不同标题的需求或子变更
+- **THEN** 父工作树从 trunk 切出，子工作树从各自父分支切出；分支名遵守宿主命名规则、不同标题互不覆盖，同名冲突明确停止，不切换主仓 HEAD
+
+#### Scenario: 同目录、同前缀用户工作树
+
+- **WHEN** 宿主根下已有同仓库另建的工作树（包括 detached 或同前缀分支）
+- **THEN** 状态与清理不得将其视为 speccode 所有，原样保留
+
+### Requirement: Codex 子变更落地和 feature 收尾
+
+子变更 SHALL 按已提交清单的完整分支名定位父分支，只在其受管工作树本地 squash。落地 MUST 保留文档、测试、确认门禁，记录准确的 Speccode-Sub trailer；重跑不得重复 squash，清理须核验检出与分支 tip 仍匹配。feature SHALL 在行状态与范围内 trailer 双向一致且无待确认项后归档，沿用单 PR 及按完整 head 名续跑的流程。自动移除 feature 检出前 MUST 绑定同一个 origin 推拉仓库，并验证同仓库 PR/MR 已将当前 head SHA 合入目标默认分支；未经确认的远端操作、未知 PR 状态和未证明归属或含有未提交、忽略文件或索引隐藏路径的检出 MUST NOT 触发自动清理。
+
+#### Scenario: 续跑准确且保留异常工作树
+
+- **WHEN** squash 已提交但清单未回写、测试失败，或子变更又有新提交
+- **THEN** 重跑不重复 squash；只有通过复测、完整分支与提交仍匹配时才完成清单回写和受管清理
+
+### Requirement: Codex 附属流程隔离
+
+状态 SHALL 只读。测试 SHALL 使用与其他宿主分离的自有测试检出，采用真实合并；reset SHALL 阻止在飞受管工作树并保留非受管检出与其他宿主配置。共享技能和非 Codex adapter MUST NOT 改变。
+
+#### Scenario: 文档到测试的连续性
+
+- **WHEN** 在 Codex 拓扑中的子变更运行文档链、测试或重置
+- **THEN** 文档链以注册的子变更 slug 为准，测试只操作当前仓库自有测试检出，重置绝不以 Codex 根或 speccode worktree_dir 批量删除

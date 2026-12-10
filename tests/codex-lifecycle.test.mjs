@@ -1,0 +1,522 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { commitFile, GIT_ENV, makeRepo } from './helpers/tmprepo.mjs';
+
+const stage = fileURLToPath(new URL('../scripts/stage-codex.mjs', import.meta.url));
+const tableDivider = '|---|---|---|---|---|';
+
+function repo(t) {
+  const path = realpathSync(makeRepo());
+  t.after(() => rmSync(path, { recursive: true, force: true }));
+  git(path, 'branch', '-m', 'main');
+  return path;
+}
+
+function git(cwd, ...args) {
+  const result = spawnSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, ['git', ...args, result.stderr].join(' '));
+  return result.stdout.trimEnd();
+}
+
+const tip = (cwd) => git(cwd, 'rev-parse', 'HEAD');
+const status = (cwd) => git(cwd, 'status', '--porcelain=v1', '--untracked-files=all');
+const changedPaths = (cwd) => git(cwd, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD');
+const committed = (cwd, path) => git(cwd, 'show', 'HEAD:' + path);
+const refs = (cwd) => git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/');
+const worktrees = (cwd) => git(cwd, 'worktree', 'list', '--porcelain');
+
+async function appServer(codexHome, desktop) {
+  const assert = (await import('node:assert/strict')).default;
+  const { createInterface } = await import('node:readline');
+  assert.deepEqual(process.argv.slice(2), ['app-server', '--listen', 'stdio://']);
+  const methods = ['initialize', 'initialized', 'config/read'];
+  let step = 0;
+  for await (const line of createInterface({ input: process.stdin })) {
+    const { jsonrpc, method, id, params } = JSON.parse(line);
+    assert.equal(jsonrpc, '2.0');
+    assert.equal(method, methods[step++]);
+    if (method === 'initialized') {
+      assert.equal(id, undefined);
+      continue;
+    }
+    if (method === 'config/read') assert.deepEqual(params, { includeLayers: false });
+    const result = method === 'initialize' ? { codexHome } : { config: { desktop } };
+    console.log(JSON.stringify({ jsonrpc: '2.0', id, result }));
+  }
+}
+
+function fixture(t, prefix = 'team/codex.+/') {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'speccode-codex-lifecycle-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const nativeRoot = join(dir, 'native worktrees');
+  const codexHome = join(dir, 'effective Codex home');
+  const marketplace = join(dir, 'staged marketplace');
+  const plugin = join(marketplace, 'plugins', 'speccode');
+  const cli = join(plugin, '.codex-plugin', 'lifecycle.mjs');
+  const env = {
+    ...GIT_ENV,
+    PATH: [dir, GIT_ENV.PATH].join(delimiter),
+    HOME: dir,
+    XDG_CONFIG_HOME: join(dir, 'xdg config'),
+    CODEX_HOME: join(dir, 'environment Codex home'),
+    GH_REPO: 'github.com/fixture/unrelated',
+  };
+  const pullRequest = join(dir, 'pull-request.json');
+  writeFileSync(join(dir, 'gh'), '#!' + process.execPath + '\n'
+    + 'const assert = require("node:assert/strict");\n'
+    + 'assert.deepEqual(process.argv.slice(2, 4), ["pr", "view"]);\n'
+    + 'assert.deepEqual(process.argv.slice(-2), ["--repo", "github.com/example/repo"]);\n'
+    + 'process.stdout.write(require("node:fs").readFileSync(' + JSON.stringify(pullRequest) + ', "utf8"));\n', { mode: 0o700 });
+  const desktop = { 'git-worktree-root': nativeRoot, 'git-branch-prefix': prefix };
+  writeFileSync(join(dir, 'codex'), '#!' + process.execPath + '\n(' + appServer.toString()
+    + ')(...' + JSON.stringify([codexHome, desktop]) + ');\n', { mode: 0o700 });
+  const staged = spawnSync(process.execPath, [stage, marketplace], { cwd: dir, env, encoding: 'utf8', timeout: 10000 });
+  assert.ifError(staged.error);
+  assert.equal(staged.status, 0, staged.stderr);
+  assert.ok(existsSync(cli), 'staging must publish .codex-plugin/lifecycle.mjs');
+
+  function invoke(cwd, args, ok) {
+    const result = spawnSync(process.execPath, [cli, ...args], { cwd, env, encoding: 'utf8', timeout: 12000 });
+    const command = args.join(' ');
+    assert.ifError(result.error);
+    assert.match(result.stdout, /^[^\r\n]+\n$/, command + ': ' + result.stderr);
+    const value = JSON.parse(result.stdout);
+    assert.equal(result.status, ok ? 0 : 1, command + ': ' + result.stdout + result.stderr);
+    assert.equal(value.ok, ok, command + ': ' + result.stdout);
+    if (!ok) assert.ok(typeof value.error === 'string' && value.error.trim(), command);
+    return value;
+  }
+
+  function addFeature(cwd, slug, rows = [], type = 'feature') {
+    const out = invoke(cwd, ['create-feature', type, slug], true);
+    const { worktree, manifestPath } = out;
+    assertWorktree(worktree, 'feature', prefix + slug + '-' + type, slug, nativeRoot);
+    assert.equal(isAbsolute(manifestPath), false);
+    assert.ok(!manifestPath.startsWith('..' + sep));
+    const template = readFileSync(join(plugin, 'skills', 'creating-feature', 'feature-template.md'), 'utf8');
+    assert.ok(template.includes(tableDivider));
+    const manifest = template.replace(tableDivider, [tableDivider,
+      ...rows.map((row) => '| ' + row + ' | — | — | planned | planned by fixture |'),
+    ].join('\n'));
+    commitFile(worktree.path, manifestPath, manifest, 'Plan ' + slug);
+    return out;
+  }
+
+  return {
+    nativeRoot,
+    setPullRequest: (value) => writeFileSync(pullRequest, JSON.stringify(value) + '\n'),
+    call: (cwd, ...args) => invoke(cwd, args, true),
+    reject: (cwd, ...args) => invoke(cwd, args, false),
+    addFeature,
+  };
+}
+
+function assertWorktree(entry, kind, branch, slug, nativeRoot) {
+  assert.equal(entry.kind, kind);
+  assert.equal(entry.branch, branch);
+  assert.equal(entry.slug, slug);
+  assert.equal(git(entry.path, 'branch', '--show-current'), branch);
+  assert.equal(entry.tip, tip(entry.path));
+  const within = relative(nativeRoot, realpathSync(entry.path));
+  assert.ok(within && !isAbsolute(within) && !within.startsWith('..' + sep) && within !== '..', entry.path);
+}
+
+function assertRemoved(cwd, entry) {
+  assert.equal(existsSync(entry.path), false);
+  assert.ok(!refs(cwd).split('\n').some((ref) => ref.startsWith('refs/heads/' + entry.branch + ' ')));
+  assert.ok(!worktrees(cwd).includes('worktree ' + entry.path + '\n'));
+}
+
+test('staged lifecycle keeps checklist lineage, squash, completion and removal separate', (t) => {
+  const prefix = 'team/codex.+/';
+  const main = repo(t);
+  const { call, reject, addFeature, nativeRoot, setPullRequest } = fixture(t, prefix);
+  const mainTip = tip(main);
+  const initial = call(main, 'inspect');
+  assert.equal(realpathSync(initial.repoRoot), main);
+  assert.equal(initial.currentBranch, 'main');
+  assert.deepEqual(initial.features, []);
+  const { worktree: feature, manifestPath } = addFeature(main, 'payments', ['payments'], 'bugfix');
+  const plannedTip = tip(feature.path);
+  assert.equal(feature.tip, mainTip);
+  reject(feature.path, 'feature-gate', feature.branch);
+  reject(main, 'create-child', 'payments');
+  reject(feature.path, 'create-child', 'not-planned');
+  assert.equal(tip(feature.path), plannedTip);
+
+  const { worktree: child } = call(feature.path, 'create-child', 'payments');
+  assertWorktree(child, 'child', prefix + 'payments-dev', 'payments', nativeRoot);
+  assert.equal(child.parentBranch, feature.branch);
+  assert.equal(child.tip, plannedTip, 'child forks before checklist bookkeeping commit');
+  assert.equal(git(feature.path, 'rev-parse', 'HEAD^'), plannedTip);
+  assert.equal(changedPaths(feature.path), manifestPath);
+  const beforeLand = tip(feature.path);
+  const manifest = readFileSync(join(feature.path, manifestPath), 'utf8');
+  const row = '| payments | ' + child.branch + ' | — | in_progress |';
+  assert.ok(manifest.includes(row));
+  assert.ok(committed(child.path, manifestPath).includes('| payments | — | — | planned |'));
+
+  // Both a stale child copy and a dirty parent copy say planned. Context must use the parent ref.
+  writeFileSync(join(feature.path, manifestPath), manifest.replace(row, '| payments | — | — | planned |'));
+  const context = call(child.path, 'context');
+  assert.equal(realpathSync(context.repoRoot), main);
+  assert.equal(context.worktree.branch, child.branch);
+  assert.equal(context.feature.branch, feature.branch);
+  assert.equal(context.row.branch, child.branch);
+  assert.equal(context.row.status, 'in_progress');
+  const inventory = call(child.path, 'inspect');
+  assert.equal(inventory.currentBranch, child.branch);
+  assert.equal(inventory.current.branch, child.branch);
+  assert.ok(inventory.worktrees.some((entry) => entry.branch === child.branch));
+  const inspectedFeature = inventory.features.find((entry) => entry.branch === feature.branch);
+  assert.equal(inspectedFeature.manifestPath, manifestPath);
+  assert.equal(inspectedFeature.rows[0].branch, child.branch);
+  assert.equal(inspectedFeature.rows[0].status, 'in_progress');
+  assert.deepEqual(inspectedFeature.pending, []);
+  assert.deepEqual(inspectedFeature.trailers, []);
+  git(feature.path, 'restore', '--', manifestPath);
+
+  reject(child.path, 'mark-done', child.branch, tip(feature.path));
+  assert.equal(tip(feature.path), beforeLand);
+  commitFile(child.path, 'payment.txt', 'implementation\n', 'Implement payment');
+  git(child.path, 'merge', '--no-ff', '--no-edit', feature.branch);
+  assert.ok(committed(child.path, manifestPath).includes(row), 'imported parent checklist is now part of the merge base');
+  const landedTip = tip(child.path);
+  reject(feature.path, 'land', child.branch);
+  writeFileSync(join(main, '.git', 'info', 'exclude'), '/payment.txt\n');
+  const collision = join(feature.path, 'payment.txt');
+  writeFileSync(collision, 'ignored parent-local data\n');
+  assert.equal(status(feature.path), '');
+  reject(child.path, 'land', child.branch);
+  assert.equal(readFileSync(collision, 'utf8'), 'ignored parent-local data\n');
+  assert.equal(tip(feature.path), beforeLand);
+  rmSync(collision);
+  call(child.path, 'land', child.branch);
+  const squash = tip(feature.path);
+  assert.equal(git(feature.path, 'rev-list', '--parents', '-n', '1', 'HEAD'), squash + ' ' + beforeLand);
+  assert.equal(committed(feature.path, 'payment.txt'), 'implementation');
+  assert.ok(git(feature.path, 'show', '-s', '--format=%B', 'HEAD').split('\n').includes('Speccode-Sub: ' + child.branch));
+  assert.equal(readFileSync(join(feature.path, manifestPath), 'utf8'), manifest);
+  assert.equal(tip(child.path), landedTip);
+  reject(feature.path, 'feature-gate', feature.branch);
+  call(child.path, 'land', child.branch);
+  assert.equal(tip(feature.path), squash, 'same-tip retry must not create another squash');
+
+  git(feature.path, 'commit', '--allow-empty', '-m', 'Advance parent while testing');
+  const testedTip = tip(feature.path);
+  reject(child.path, 'mark-done', child.branch, squash);
+  assert.equal(tip(feature.path), testedTip);
+  assert.equal(call(child.path, 'context').row.status, 'in_progress');
+  call(child.path, 'mark-done', child.branch, testedTip);
+  const doneTip = tip(feature.path);
+  assert.equal(git(feature.path, 'rev-parse', 'HEAD^'), testedTip);
+  assert.equal(changedPaths(feature.path), manifestPath);
+  assert.ok(committed(feature.path, manifestPath).includes(row.replace('in_progress', 'done')));
+  assert.equal(call(child.path, 'context').row.status, 'done');
+  reject(feature.path, 'feature-gate', feature.branch); // Do not archive while an owned child still needs cleanup.
+  reject(main, 'remove', feature.branch, 'delivered', doneTip);
+
+  commitFile(child.path, 'payment.txt', 'later work\n', 'Advance child after landing');
+  reject(child.path, 'land', child.branch);
+  reject(main, 'remove', child.branch, 'landed', landedTip);
+  assert.equal(tip(feature.path), doneTip);
+  assert.equal(status(child.path), '');
+  git(child.path, 'reset', '--hard', landedTip);
+  reject(feature.path, 'remove', child.branch, 'landed', landedTip);
+  writeFileSync(join(child.path, 'untracked.txt'), 'keep me\n');
+  reject(main, 'remove', child.branch, 'landed', landedTip);
+  assert.equal(readFileSync(join(child.path, 'untracked.txt'), 'utf8'), 'keep me\n');
+  rmSync(join(child.path, 'untracked.txt'));
+  writeFileSync(join(main, '.git', 'info', 'exclude'), '/local-cache.txt\n');
+  const ignored = join(child.path, 'local-cache.txt');
+  writeFileSync(ignored, 'ignored data\n');
+  assert.equal(status(child.path), '');
+  reject(main, 'remove', child.branch, 'landed', landedTip);
+  assert.equal(readFileSync(ignored, 'utf8'), 'ignored data\n');
+  rmSync(ignored);
+  for (const flag of ['assume-unchanged', 'skip-worktree']) {
+    git(child.path, 'update-index', '--' + flag, 'payment.txt');
+    const hidden = join(child.path, 'payment.txt');
+    writeFileSync(hidden, 'hidden local edit\n');
+    assert.equal(status(child.path), '', flag + ' hides the edit from status');
+    reject(main, 'remove', child.branch, 'landed', landedTip);
+    assert.equal(readFileSync(hidden, 'utf8'), 'hidden local edit\n');
+    git(child.path, 'update-index', '--no-' + flag, 'payment.txt');
+    git(child.path, 'restore', '--', 'payment.txt');
+  }
+  call(main, 'remove', child.branch, 'landed', landedTip);
+  assertRemoved(main, child);
+  call(feature.path, 'feature-gate', feature.branch);
+  assert.equal(tip(main), mainTip);
+  assert.equal(status(main), '');
+
+  const archivePath = 'speccode/archive/2026-12-10-payments-feature/feature.md';
+  mkdirSync(dirname(join(feature.path, archivePath)), { recursive: true });
+  git(feature.path, 'mv', manifestPath, archivePath);
+  git(feature.path, 'commit', '-m', 'Archive delivered payments');
+  const archivedTip = tip(feature.path);
+  const archived = call(feature.path, 'inspect').features.find((entry) => entry.branch === feature.branch);
+  assert.equal(archived.archivePath, archivePath);
+  git(main, 'merge', '--squash', feature.branch);
+  git(main, 'commit', '-m', 'Deliver payments via squash');
+  writeFileSync(join(main, '.git', 'info', 'exclude'), '/.speccode/\n');
+  mkdirSync(join(main, '.speccode'));
+  writeFileSync(join(main, '.speccode', 'config.json'), JSON.stringify({ pr_tool: 'gh' }) + '\n');
+  const originUrl = 'https://github.com/example/repo.git';
+  git(main, 'remote', 'add', 'origin', originUrl);
+  const delivery = { state: 'MERGED', headRefName: feature.branch, headRefOid: archivedTip,
+    baseRefName: 'main', isCrossRepository: false };
+  setPullRequest({ ...delivery, headRefOid: doneTip });
+  reject(main, 'remove', feature.branch, 'delivered', archivedTip);
+  setPullRequest({ ...delivery, isCrossRepository: true });
+  reject(main, 'remove', feature.branch, 'delivered', archivedTip);
+  setPullRequest(delivery);
+  git(main, 'remote', 'set-url', '--push', 'origin', 'https://github.com/example/fork.git');
+  reject(main, 'remove', feature.branch, 'delivered', archivedTip);
+  git(main, 'remote', 'set-url', '--push', 'origin', originUrl);
+  reject(main, 'remove', feature.branch, 'delivered', doneTip);
+  call(main, 'remove', feature.branch, 'delivered', archivedTip);
+  assertRemoved(main, feature);
+  assert.ok(committed(main, archivePath).includes(row.replace('in_progress', 'done')));
+});
+
+test('native-prefix lookalikes with real manifests and checklist rows are not adopted', (t) => {
+  const prefix = 'team/codex.+/';
+  const main = repo(t);
+  const { call, reject, addFeature, nativeRoot } = fixture(t, prefix);
+  const { worktree: feature, manifestPath } = addFeature(main, 'billing', ['impostor', 'legitimate']);
+  const manualPath = join(nativeRoot, 'user feature');
+  const childPath = join(nativeRoot, 'user child');
+  const testPath = join(nativeRoot, 'user test');
+  const manualBranch = prefix + 'user-feature';
+  const childBranch = prefix + 'impostor-dev';
+  const testBranch = prefix + 'speccode-test';
+  git(main, 'worktree', 'add', '-b', manualBranch, manualPath);
+  commitFile(manualPath, 'speccode/features/user/feature.md', committed(feature.path, manifestPath) + '\n', 'User-authored feature');
+  git(main, 'worktree', 'add', '-b', childBranch, childPath, feature.branch);
+  git(main, 'worktree', 'add', '-b', testBranch, testPath, 'main');
+  const source = readFileSync(join(feature.path, manifestPath), 'utf8');
+  commitFile(feature.path, manifestPath, source.replace('| impostor | — | — | planned |',
+    '| impostor | ' + childBranch + ' | — | in_progress |'), 'Refer to user branch');
+  writeFileSync(join(manualPath, 'dirty.txt'), 'user data\n');
+  const before = { refs: refs(main), worktrees: worktrees(main) };
+
+  const inspected = call(main, 'inspect');
+  for (const [branch, path] of [[manualBranch, manualPath], [childBranch, childPath], [testBranch, testPath]]) {
+    assert.ok(inspected.unmanaged.some((entry) => entry.branch === branch && realpathSync(entry.path) === path), branch);
+    assert.ok(!inspected.worktrees.some((entry) => entry.branch === branch), branch);
+  }
+  assert.deepEqual(inspected.features.map((entry) => entry.branch), [feature.branch]);
+  assert.notEqual(inspected.test?.branch, testBranch);
+  reject(childPath, 'context');
+  reject(childPath, 'land', childBranch);
+  reject(main, 'remove', childBranch, 'discard', tip(childPath));
+  reject(main, 'remove', testBranch, 'test', tip(testPath));
+  reject(main, 'remove', manualBranch, 'delivered', tip(manualPath));
+  reject(main, 'create-test');
+  assert.equal(readFileSync(join(manualPath, 'dirty.txt'), 'utf8'), 'user data\n');
+  assert.deepEqual({ refs: refs(main), worktrees: worktrees(main) }, before);
+
+  const { worktree: legitimate } = call(feature.path, 'create-child', 'legitimate');
+  const beforeDiscard = tip(feature.path);
+  reject(main, 'remove', legitimate.branch, 'landed', legitimate.tip);
+  call(main, 'remove', legitimate.branch, 'discard', legitimate.tip);
+  assertRemoved(main, legitimate);
+  assert.equal(tip(feature.path), beforeDiscard, 'discard does not silently modify the checklist');
+});
+
+test('empty prefix is literal and test ownership stays private to each checkout', (t) => {
+  const main = repo(t);
+  const foreign = repo(t);
+  const { call, reject, addFeature, nativeRoot } = fixture(t, '');
+  const { worktree: feature } = addFeature(main, 'local');
+  assert.equal(feature.branch, 'local-feature');
+  const { worktree: owned } = call(main, 'create-test');
+  assertWorktree(owned, 'test', 'speccode-test', 'speccode-test', nativeRoot);
+  assert.equal(call(main, 'inspect').test.branch, owned.branch);
+  commitFile(owned.path, 'test-only.txt', 'temporary integration\n', 'Simulate integration branch');
+  const testTip = tip(owned.path);
+  reject(main, 'rebuild-test', owned.tip);
+  writeFileSync(join(owned.path, 'save.txt'), 'keep this file\n');
+  reject(main, 'rebuild-test', testTip);
+  assert.equal(readFileSync(join(owned.path, 'save.txt'), 'utf8'), 'keep this file\n');
+  assert.equal(tip(owned.path), testTip);
+  rmSync(join(owned.path, 'save.txt'));
+  const rebuilt = call(main, 'rebuild-test', testTip).worktree;
+  assertWorktree(rebuilt, 'test', owned.branch, owned.slug, nativeRoot);
+  assert.equal(rebuilt.path, owned.path);
+  assert.equal(rebuilt.tip, owned.tip);
+  assert.equal(existsSync(join(owned.path, 'test-only.txt')), false);
+  git(foreign, 'fetch', '--no-tags', main, 'refs/heads/' + owned.branch);
+  const foreignPath = join(nativeRoot, 'other repository test');
+  git(foreign, 'worktree', 'add', '-b', owned.branch, foreignPath, 'FETCH_HEAD');
+  assert.equal(tip(foreignPath), owned.tip, 'same branch and same commit in another repository');
+  const inspected = call(foreign, 'inspect');
+  assert.equal(realpathSync(inspected.repoRoot), foreign);
+  assert.ok(inspected.unmanaged.some((entry) => entry.branch === owned.branch && realpathSync(entry.path) === foreignPath));
+  assert.notEqual(inspected.test?.branch, owned.branch);
+  reject(foreign, 'remove', owned.branch, 'test', owned.tip);
+  assert.equal(tip(owned.path), owned.tip);
+
+  call(main, 'remove', owned.branch, 'test', owned.tip);
+  assertRemoved(main, owned);
+  assert.equal(tip(foreignPath), owned.tip);
+  // Even matching the former branch, tip, and exact path does not make a Git-created replacement owned.
+  git(main, 'worktree', 'add', '-b', owned.branch, owned.path, owned.tip);
+  reject(main, 'remove', owned.branch, 'test', owned.tip);
+  assert.equal(tip(owned.path), owned.tip);
+});
+
+test('moving or renaming an owned checkout invalidates its exact identity', (t) => {
+  const main = repo(t);
+  const { call, reject, nativeRoot } = fixture(t);
+  const { worktree: owned } = call(main, 'create-test');
+  const moved = join(dirname(owned.path), 'moved checkout');
+  assert.ok(relative(nativeRoot, moved) && !relative(nativeRoot, moved).startsWith('..' + sep));
+  git(main, 'worktree', 'move', owned.path, moved);
+  assert.ok(call(main, 'inspect').unmanaged.some((entry) => entry.branch === owned.branch && entry.path === moved));
+  reject(main, 'remove', owned.branch, 'test', owned.tip);
+  assert.equal(tip(moved), owned.tip);
+  git(main, 'worktree', 'move', moved, owned.path);
+  assert.equal(call(main, 'inspect').test.branch, owned.branch);
+
+  const renamed = owned.branch + '-renamed';
+  git(owned.path, 'branch', '-m', renamed);
+  assert.ok(call(main, 'inspect').unmanaged.some((entry) => entry.branch === renamed && entry.path === owned.path));
+  reject(main, 'remove', renamed, 'test', owned.tip);
+  assert.equal(tip(owned.path), owned.tip);
+});
+
+test('feature gate checks both directions and literal trailers', (t) => {
+  const main = repo(t);
+  const { call, reject, addFeature } = fixture(t);
+  const { worktree: feature, manifestPath } = addFeature(main, 'gated', ['patch']);
+  const planned = readFileSync(join(feature.path, manifestPath), 'utf8');
+  const done = planned.replace('| patch | — | — | planned |', '| patch | team/codex.+/patch-dev | — | done |');
+  commitFile(feature.path, manifestPath, done, 'Premature done without a trailer');
+  reject(feature.path, 'feature-gate', feature.branch);
+  commitFile(feature.path, manifestPath, planned, 'Restore planned status');
+  const { worktree: child } = call(feature.path, 'create-child', 'patch');
+  const beforeFakeLand = tip(feature.path);
+  git(feature.path, 'commit', '--allow-empty', '-m', 'Unrelated trailer', '-m',
+    'Speccode-Sub: ' + child.branch.replace('codex.+/', 'codex-near/'));
+  const fakeLand = tip(feature.path);
+  commitFile(child.path, 'patch.txt', 'actual change\n', 'Implement patch');
+  reject(child.path, 'mark-done', child.branch, tip(feature.path));
+  assert.equal(tip(feature.path), fakeLand);
+  git(feature.path, 'reset', '--hard', beforeFakeLand);
+  call(child.path, 'land', child.branch);
+  call(child.path, 'mark-done', child.branch, tip(feature.path));
+  call(main, 'remove', child.branch, 'landed', tip(child.path));
+  call(feature.path, 'feature-gate', feature.branch);
+  git(feature.path, 'commit', '--allow-empty', '-m', 'Unregistered squash', '-m',
+    'Speccode-Sub: ' + child.branch + '-extra');
+  reject(feature.path, 'feature-gate', feature.branch); // Valid row plus unrelated trailer fails reverse integrity.
+});
+
+test('a locked checkout stays owned but cannot be removed or rebuilt', (t) => {
+  const main = repo(t);
+  const { call, reject } = fixture(t);
+  const { worktree: owned } = call(main, 'create-test');
+  git(main, 'worktree', 'lock', '--reason', 'preserve locally', owned.path);
+  const inspected = call(main, 'inspect');
+  assert.equal(inspected.test.branch, owned.branch);
+  assert.equal(inspected.test.locked, true);
+  assert.match(reject(main, 'remove', owned.branch, 'test', owned.tip).error, /locked/);
+  assert.match(reject(main, 'rebuild-test', owned.tip).error, /locked/);
+  assert.equal(tip(owned.path), owned.tip);
+  git(main, 'worktree', 'unlock', owned.path);
+  call(main, 'remove', owned.branch, 'test', owned.tip);
+  assertRemoved(main, owned);
+});
+
+test('missing or malformed status tables cannot pass the feature gate', (t) => {
+  const main = repo(t);
+  const { call, reject, addFeature } = fixture(t);
+  const { worktree: feature, manifestPath } = addFeature(main, 'checklist');
+  const valid = committed(feature.path, manifestPath);
+  commitFile(feature.path, manifestPath, valid.replace(tableDivider, ''), 'Remove the status table separator');
+  assert.match(call(main, 'inspect').features[0].error, /missing its status table/);
+  assert.match(reject(feature.path, 'feature-gate', feature.branch).error, /missing its status table/);
+  commitFile(feature.path, manifestPath, valid.replace(tableDivider, '| bad | - | - | - | - |'), 'Corrupt the status table separator');
+  assert.match(reject(feature.path, 'feature-gate', feature.branch).error, /valid table separator/);
+  commitFile(feature.path, manifestPath, valid, 'Restore the complete status table');
+  call(feature.path, 'feature-gate', feature.branch);
+});
+
+test('pending decisions block only the applicable lifecycle gate', (t) => {
+  const main = repo(t);
+  const { call, reject, addFeature } = fixture(t);
+  const { worktree: feature, manifestPath } = addFeature(main, 'notes', ['patch']);
+  const { worktree: child } = call(feature.path, 'create-child', 'patch');
+  const source = readFileSync(join(feature.path, manifestPath), 'utf8');
+  const childNote = '  * [ ] (patch) 2026-12-10 Confirm child decision';
+  const featureNote = '- [ ] 2026-12-10 Confirm feature decision';
+  commitFile(feature.path, manifestPath, source + '\n' + childNote + '\n' + featureNote + '\n', 'Record pending decisions');
+  commitFile(child.path, 'patch.txt', 'actual change\n', 'Implement patch');
+  const noted = tip(feature.path);
+  reject(child.path, 'land', child.branch);
+  assert.equal(tip(feature.path), noted);
+  const notes = readFileSync(join(feature.path, manifestPath), 'utf8');
+  commitFile(feature.path, manifestPath, notes.replace(childNote, childNote.replace('[ ]', '[x]')), 'Confirm child decision');
+  call(child.path, 'land', child.branch);
+  call(child.path, 'mark-done', child.branch, tip(feature.path));
+  call(main, 'remove', child.branch, 'landed', tip(child.path));
+  reject(feature.path, 'feature-gate', feature.branch);
+  const final = readFileSync(join(feature.path, manifestPath), 'utf8');
+  commitFile(feature.path, manifestPath, final.replace(featureNote, featureNote.replace('[ ]', '[x]')), 'Confirm feature decision');
+  call(feature.path, 'feature-gate', feature.branch);
+});
+
+test('failed bookkeeping leaves no committed child row or eligible cleanup', (t) => {
+  const main = repo(t);
+  const { call, reject, addFeature } = fixture(t);
+  const { worktree: feature, manifestPath } = addFeature(main, 'bookkeeping', ['fix']);
+  const base = tip(feature.path);
+  const before = committed(feature.path, manifestPath);
+  const hook = join(main, '.git', 'hooks', 'pre-commit');
+  writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  reject(feature.path, 'create-child', 'fix');
+  assert.equal(tip(feature.path), base);
+  assert.equal(committed(feature.path, manifestPath), before);
+  const childBranch = 'team/codex.+/fix-dev';
+  const recovery = worktrees(main).split('\n\n').find((entry) => entry.includes('branch refs/heads/' + childBranch));
+  assert.ok(recovery, 'do not silently delete the newly allocated checkout on bookkeeping failure');
+  const childPath = recovery.split('\n')[0].slice('worktree '.length);
+  assert.equal(tip(childPath), base);
+  reject(childPath, 'context');
+  reject(childPath, 'land', childBranch);
+  reject(main, 'remove', childBranch, 'discard', base);
+  assert.equal(call(main, 'inspect').features.find((entry) => entry.branch === feature.branch).rows[0].status, 'planned');
+  assert.equal(tip(childPath), base);
+});
+
+test('squash conflict keeps the parent unmerged without a trailer or a done commit', (t) => {
+  const main = repo(t);
+  const { call, reject, addFeature } = fixture(t);
+  const { worktree: feature, manifestPath } = addFeature(main, 'conflicts', ['fix']);
+  const { worktree: child } = call(feature.path, 'create-child', 'fix');
+  commitFile(feature.path, 'README.md', 'parent side\n', 'Parent changed base');
+  commitFile(child.path, 'README.md', 'child side\n', 'Child changed base');
+  const parentTip = tip(feature.path);
+  const childTip = tip(child.path);
+  const manifest = committed(feature.path, manifestPath);
+  const originalRefs = refs(main);
+
+  reject(child.path, 'land', child.branch);
+  assert.equal(tip(feature.path), parentTip);
+  assert.equal(committed(feature.path, manifestPath), manifest);
+  assert.match(status(feature.path), /^UU README\.md$/m);
+  assert.doesNotMatch(git(feature.path, 'log', '--format=%B'), /^Speccode-Sub: /m);
+  reject(child.path, 'mark-done', child.branch, tip(feature.path));
+  reject(main, 'remove', child.branch, 'landed', childTip);
+  assert.equal(refs(main), originalRefs);
+  assert.equal(tip(child.path), childTip);
+  assert.equal(status(child.path), '');
+});
