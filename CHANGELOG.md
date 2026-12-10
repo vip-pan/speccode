@@ -1,4 +1,8 @@
-## [Unreleased]
+## [0.9.4] - 2026-12-10
+
+> EN: Codex gains a source-staged plugin with its own worktree lifecycle, using the host’s configured root and branch prefix without taking over native Codex worktrees. This release also hardens Git merge strategy selection and test isolation. The npm package remains the shared engine; contract version 4 and the other hosts’ branch naming and worktree ownership rules are unchanged.
+
+- Added: Codex 专用工作树流程（[#92](https://github.com/vip-pan/speccode/pull/92)）。从本版源码生成并安装本地市场包，见 [Codex 安装指引](./references/host-mapping/codex.md#安装)。创建时读取 Codex 宿主配置的工作树根和分支前缀，不再走 speccode 的编号分支规则；收尾按 Git 工作树归属验证，不接管 Codex 原生或用户手建的检出。Claude Code 等其他宿主不启用这套适配，保留原有分支命名与工作树归属规则；npm 包仍分发通用引擎，不包含 Codex 本地市场生成器。
 
 - Changed: 守卫加固——`tests/cli.test.mjs` 里 `finishing-feature`「PR 阶段的修正」一节原来只有第 2 步由钉子逐字重建,其余各步与「界限」段只钉整句存在:实测往第 4 步行尾追加一句相反规则、在第 7 步之后另起一段、把第 3 步的句子原样挪到别处,三个变异对全量存活。现在整节按块(引言、界限的五块、七个步骤)由钉子重建相等——三条标题行并入各自结尾的块,节首钉住节标题紧接引言,节尾锚到下一节的完整标题;钉子只搬不抄,补齐四处片段缺口并新增三条钉子(第 6 步的两行围栏、界限的收尾禁令);同样的三个变异,连同标题行前后插入的改写,都被杀死。归档清单的提交步骤、测试分支循环、冲突标记守卫这三条在真实仓库里跑的用例不再读开发机的 git 配置:`tests/helpers/tmprepo.mjs` 导出 `GIT_ENV`(关掉系统级与全局配置),`makeRepo()` / `commitFile()`、`tests/cli.test.mjs` 的 `sh()` 与这三条用例自己起的 git 进程都带上它(落地系列里一处预期被 git 拒绝的遗留调用除外)——此前全局配置 `pull.twohead=octopus` 时这三条会变红。新增 `tests/git-env.test.mjs` 钉住 `GIT_ENV` 的两个键,并用敌意全局文件证明 helper 起的 git 进程读不到它;同一用例里的源码扫描守住 `tests/helpers/` 顶层的 `.mjs` 文件、`tests/cli.test.mjs`、`tests/conflict-markers.test.mjs`、`tests/git-env.test.mjs`——其中自己起的 git 进程必须把 `GIT_ENV` 交给进程,例外逐条登记并写明原因;`tests/cli.test.mjs` 另有一条守卫钉 `sh()`。其余测试文件里仍有十余处自己起的 git 进程尚未接入,仍读开发机配置;`makeRepo()` 失败时不再留下建到一半的目录,测试分支循环与落地系列的用例改用 `t.after` 清理(断言失败时不再泄漏临时仓库)。`runVerb` 对非字符串的 verb 一律按未知 verb 返回 `{ok:false, error}`(文案与 MCP 侧 `callTool` 同一口径,两者对无法转成文字的值都用固定措辞兜底),不再抛错,也不再把能强转成合法名字的数组或对象分派出去;规格 `mcp-frontend`「双前端共享 verb 表」补一个 scenario。另有三处小修正:`lib/mcp.mjs` 一处写成将来时的注释改为现状;`tests/host-mapping.test.mjs` 的断言改为真的只看「MCP 注册」一节(信息如实);#85 的 octopus 演练补第 13 组场景(`--no-rebase` 压过已配置的 `pull.rebase=true`)。
 - Changed: octopus 后续——`finishing-feature`「PR 阶段的修正」第 2 步的同步 `pull` 发起前先探测 `git config --get pull.twohead`,配置为 `octopus` 时第一次 `pull` 就以点名策略的形式(`-c pull.twohead=recursive`)发起,删除「先裸 `pull` 被拒、再点名重跑一次」的路径:实测被拒的 octopus 合并在 `submodule.recurse=true` 时会静默还原子模块工作区的未提交改动(`git-merge-octopus` 内部递归进子模块 reset,不留 stash、无提示;未设置该配置时留下脏条目 ` M sub`),重跑救不回;`/speccode:testing` 的两处合并发起前同样先探测,octopus 配置下第一次合并就以 `merge -s ort` 点名策略发起,不再先裸合并被拒再重跑。规格 `git-workflow-lifecycle` 与 `test-branch-loop` 同步。
@@ -360,7 +364,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.3...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.4...HEAD
+[0.9.4]: https://github.com/vip-pan/speccode/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/vip-pan/speccode/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/vip-pan/speccode/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/vip-pan/speccode/compare/v0.9.0...v0.9.1
