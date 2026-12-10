@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| release-0-9-4 | — | — | planned | 定稿版本与 CHANGELOG；合并后打 tag、建 Release 并核实 npm |
+| release-0-9-4 | `worktree/f28c79d3-release-0-9-4` | — | in_progress | 定稿版本与 CHANGELOG；合并后打 tag、建 Release 并核实 npm |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
