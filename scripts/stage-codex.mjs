@@ -1,10 +1,10 @@
-import { cpSync, lstatSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { cpSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { codexOverlaySkills, overlaySkill } from '../.codex-plugin/skill-overlays.mjs';
 
 const root = realpathSync.native(fileURLToPath(new URL('..', import.meta.url)));
 const sharedDirs = ['skills', 'references', 'bin', 'lib'];
-const previewSkills = ['creating-feature', 'creating-worktree', 'finishing-worktree', 'finishing-feature', 'status', 'reset', 'testing'];
 
 function stage(target) {
   const absolute = resolve(target);
@@ -18,7 +18,8 @@ function stage(target) {
   mkdirSync(destination);
   const plugin = join(destination, 'plugins', 'speccode');
   mkdirSync(join(plugin, '.codex-plugin'), { recursive: true });
-  for (const name of [...sharedDirs, 'package.json', 'LICENSE', '.codex-plugin/plugin.json', '.codex-plugin/worktree.mjs']) {
+  for (const name of [...sharedDirs, 'package.json', 'LICENSE', '.codex-plugin/plugin.json',
+    '.codex-plugin/worktree.mjs', '.codex-plugin/lifecycle.mjs']) {
     cpSync(join(root, name), join(plugin, name), {
       recursive: true,
       filter: (source) => {
@@ -27,17 +28,9 @@ function stage(target) {
       },
     });
   }
-  for (const skill of previewSkills) {
-    writeFileSync(join(plugin, 'skills', skill, 'SKILL.md'), [
-      '---',
-      'name: ' + skill,
-      'description: "Unavailable in the Codex preview. Explain this limitation when requested."',
-      '---',
-      '',
-      'This workflow is unavailable in the Codex preview until Codex worktree lifecycle support is implemented.',
-      'Tell the user and stop. Do not run the shared workflow, change Git state, or clean up worktrees as a fallback.',
-      '',
-    ].join('\n'));
+  for (const skill of codexOverlaySkills) {
+    const file = join(plugin, 'skills', skill, 'SKILL.md');
+    writeFileSync(file, overlaySkill(skill, readFileSync(file, 'utf8')));
   }
   // Publish the marketplace manifest last; a failed copy must not expose a partial plugin.
   const marketplaceDir = join(destination, '.agents', 'plugins');

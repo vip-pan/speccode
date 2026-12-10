@@ -31,14 +31,18 @@ export function resolveWorktreeNames({ codexHome, desktop, slug, type }) {
   const worktreeRoot = root?.trim() || join(codexHome, 'worktrees');
   const branchPrefix = configuredPrefix ?? 'codex/';
   const branch = branchPrefix + slug + '-' + type;
+  checkBranch(branch);
+  return { worktreeRoot, branchPrefix, branch };
+}
+
+export function checkBranch(branch) {
   // --branch checks stricter rules than a generic ref check and can expand @{-N}.
   const git = spawnSync('git', ['check-ref-format', '--branch', branch], { encoding: 'utf8', timeout: 5000 });
   if (git.error) throw new Error('cannot validate Codex branch name with Git');
   if (git.status !== 0 || git.stdout !== branch + '\n') throw new Error('invalid Codex branch name');
-  return { worktreeRoot, branchPrefix, branch };
 }
 
-function readCodexSettings() {
+export function readCodexSettings() {
   return new Promise((resolve, reject) => {
     // The npm launcher spawns a native child sharing these pipes. Own the group
     // on Unix so a timed-out launcher cannot leave its server alive.
@@ -121,7 +125,8 @@ function readCodexSettings() {
         codexHome = result.codexHome;
         expected = 2;
         send('initialized');
-        send('config/read', { includeLayers: false, cwd: process.cwd() }, 2);
+        // Omitting cwd keeps repository config out of the host worktree scope.
+        send('config/read', { includeLayers: false }, 2);
       } else {
         if (!isObject(result?.config)) { finish('invalid Codex config/read response'); return; }
         settings = { codexHome, desktop: result.config.desktop };

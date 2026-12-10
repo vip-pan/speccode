@@ -71,7 +71,7 @@ function fixture(t, desktop = {}, mode = 'normal') {
         case 2:
           assert.equal(message.method, 'config/read');
           assert.equal(message.id, 2);
-          assert.deepEqual(message.params, { includeLayers: false, cwd: process.cwd() });
+          assert.deepEqual(message.params, { includeLayers: false });
           reply({ method: 'test/notification', params: { data: privateText } });
           if (mode === 'rpc-error') {
             reply({ id: 2, error: { code: -32603, message: privateText } });
