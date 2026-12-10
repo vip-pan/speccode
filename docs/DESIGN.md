@@ -266,12 +266,12 @@ Note: GitHub Releases / tags are just release markers for humans and **trigger n
 
 ### Multi-host install entries
 
-Claude Code is the primary host; five more hosts install from this same repository (thin per-host adapters pointing at the shared `skills/`). Entries marked unverified have not been verified on real machines — see `references/host-mapping/README.md` for the overview table and per-host mapping docs.
+Claude Code is the primary host; five more hosts install from this same repository (thin per-host adapters using the shared `skills/` as their source). Entries marked unverified have not been verified on real machines — see `references/host-mapping/README.md` for the overview table and per-host mapping docs.
 
 | Host | Entry | Mapping | Status |
 |---|---|---|---|
 | Claude Code | marketplace | native | primary, dogfooded |
-| Codex | `.codex-plugin/plugin.json` | `references/host-mapping/codex.md` | install unverified |
+| Codex | `node scripts/stage-codex.mjs <new-dir>` | `references/host-mapping/codex.md` | local CLI preview install verified; worktree lifecycle not yet available |
 | Kimi Code | `.kimi-plugin/plugin.json` | manifest `skillInstructions` + mapping doc | install unverified |
 | ZCode | `.zcode-plugin/plugin.json` (official six-key shape) | `references/host-mapping/zcode.md` | manifest schema / install route / skill frontmatter verified (2026-09-17); tool names unverified |
 | OpenCode | `.opencode/INSTALL.md` | `references/host-mapping/opencode.md` | unverified |
