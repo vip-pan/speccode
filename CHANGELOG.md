@@ -1,3 +1,9 @@
+## [Unreleased]
+
+> EN: Codex-owned branches now carry an adapter-generated 8-hex id between the native prefix and the title slug; children reuse the parent id, the test checkout gets its own id at creation, same-shape branches are refused and id collisions retry within bounds. Ownership still settles on worktree markers, so in-flight id-less branches keep working and nothing breaks.
+
+- Changed: Codex 分支命名加入适配器自生成的 8 位小写十六进制标识——feature 为 `<prefix><id>-<slug>-<type>`,子变更复用父标识为 `<prefix><id>-<slug>-dev`,测试检出为 `<prefix><创建时生成的id>-speccode-test`(trunk 基单例,重建不改名);标识由 `node:crypto` 随机生成,与既有分支重名时有界重试(至多 5 次尝试);创建前按「前缀 + 标题 + '-' + 类型」及测试尾段对本地与远端跟踪分支做同形检查,命中即拒绝,防失败重跑借新标识静默造出平行 feature。归属仍由工作树 marker 与父清单分支列决定,旧的无标识在飞分支继续识别与收尾,无 BREAKING。
+
 ## [0.9.4] - 2026-12-10
 
 > EN: Codex gains a source-staged plugin with its own worktree lifecycle, using the host’s configured root and branch prefix without taking over native Codex worktrees. This release also hardens Git merge strategy selection and test isolation. The npm package remains the shared engine; contract version 4 and the other hosts’ branch naming and worktree ownership rules are unchanged.

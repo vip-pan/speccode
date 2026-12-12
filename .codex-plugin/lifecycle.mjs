@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSy
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { loadConfig } from '../lib/config.mjs';
 import { resolveDefaultBranch } from '../lib/detect.mjs';
-import { checkBranch, readCodexSettings, resolveWorktreeNames } from './worktree.mjs';
+import { branchIdOf, buildBranchName, checkBranch, newBranchId, readCodexSettings, resolveWorktreeNames } from './worktree.mjs';
 
 const MARKER = 'speccode-codex-worktree.json';
 const TEST_SLUG = 'speccode-test';
@@ -235,6 +235,16 @@ function branchFree(cwd, branch) {
   demand(!remotes.includes(branch), 'remote-tracking branch already exists: ' + branch);
 }
 
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function demandShapeFree(repo, branchPrefix, tail) {
+  const shape = new RegExp('^' + escapeRe(branchPrefix) + '(?:[0-9a-f]{8}-)?' + escapeRe(tail) + '$');
+  const names = git(repo.repoRoot, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']).stdout.split('\n')
+    .concat(git(repo.repoRoot, ['for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/']).stdout.split('\n'))
+    .filter((name) => shape.test(name));
+  demand(!names.length, 'same-shape branch already exists: ' + names[0]);
+}
+
 function defaultBranch(repo) {
   const result = resolveDefaultBranch((args, opts) => git(repo.repoRoot, args, opts));
   return result.branch;
@@ -243,10 +253,21 @@ function defaultBranch(repo) {
 async function create(repo, kind, slug, type, base, parent) {
   demand(typeof slug === 'string' && SLUG.test(slug), 'invalid worktree slug');
   const settings = await readCodexSettings();
-  const names = resolveWorktreeNames({ ...settings, slug, type });
-  const branch = kind === 'test' ? names.branchPrefix + TEST_SLUG : names.branch;
-  checkBranch(branch);
-  branchFree(repo.repoRoot, branch);
+  const names = resolveWorktreeNames({ ...settings, slug, type, id: newBranchId() });
+  demandShapeFree(repo, names.branchPrefix, kind === 'test' ? TEST_SLUG : slug + '-' + type);
+  const inherited = parent ? branchIdOf(parent.branch, names.branchPrefix) : null;
+  let branch;
+  for (let attempt = 0; ; attempt++) {
+    const id = inherited ?? newBranchId();
+    branch = kind === 'test' ? names.branchPrefix + id + '-' + TEST_SLUG : buildBranchName(names.branchPrefix, id, slug, type);
+    try {
+      checkBranch(branch);
+      branchFree(repo.repoRoot, branch);
+      break;
+    } catch (error) {
+      if (inherited != null || attempt >= 4) throw error; // Inherited ids cannot be regenerated.
+    }
+  }
   if (parent) { stable(repo, parent); clean(parent); }
   mkdirSync(resolve(names.worktreeRoot), { recursive: true });
   const root = realpathSync.native(resolve(names.worktreeRoot));
