@@ -42,7 +42,7 @@ function createFeature(text) {
   text = section(text, '决定类型、标题与分支名', '创建', `
 ## 决定类型、标题
 
-参数给出类型(\`feature|bugfix|refactor|chore\`)与标题则采用;缺项就询问(提供选项)。标题使用小写 ASCII 字母、数字和单连字符分词,不自动转写。分支名由 helper 按 Codex 原生前缀与类型返回,不自行拼接或生成编号。
+参数给出类型(\`feature|bugfix|refactor|chore\`)与标题则采用;缺项就询问(提供选项)。标题使用小写 ASCII 字母、数字和单连字符分词,不自动转写。分支名由 helper 按 Codex 原生前缀、自动生成的 8 位十六进制标识与类型返回(标识置于标题前、类型收尾),不自行拼接或生成编号;子变更复用父分支标识,测试检出标识在创建时生成。
 `);
   return section(text, '创建', '创建时推送', `
 ## 创建

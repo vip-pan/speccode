@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,7 +15,29 @@ function checkArgs(type, slug) {
   }
 }
 
-export function resolveWorktreeNames({ codexHome, desktop, slug, type }) {
+const BRANCH_ID = /^[0-9a-f]{8}$(?![\s\S])/;
+
+export function newBranchId(bytes = randomBytes(4)) {
+  const id = bytes.toString('hex');
+  if (!BRANCH_ID.test(id)) throw new Error('invalid branch id source');
+  return id;
+}
+
+export function buildBranchName(branchPrefix, id, slug, type) {
+  if (!BRANCH_ID.test(id)) throw new Error('invalid branch id');
+  const branch = branchPrefix + id + '-' + slug + '-' + type;
+  checkArgs(type, slug);
+  checkBranch(branch);
+  return branch;
+}
+
+export function branchIdOf(branch, branchPrefix) {
+  if (typeof branch !== 'string' || !branch.startsWith(branchPrefix)) return null;
+  const segment = branch.slice(branchPrefix.length, branchPrefix.length + 8);
+  return BRANCH_ID.test(segment) ? segment : null; // Legacy id-less layout has no segment to inherit.
+}
+
+export function resolveWorktreeNames({ codexHome, desktop, slug, type, id }) {
   checkArgs(type, slug);
   if (typeof codexHome !== 'string' || !isAbsolute(codexHome) || codexHome.includes('\0')) {
     throw new Error('invalid Codex home');
@@ -30,8 +53,7 @@ export function resolveWorktreeNames({ codexHome, desktop, slug, type }) {
   }
   const worktreeRoot = root?.trim() || join(codexHome, 'worktrees');
   const branchPrefix = configuredPrefix ?? 'codex/';
-  const branch = branchPrefix + slug + '-' + type;
-  checkBranch(branch);
+  const branch = buildBranchName(branchPrefix, id, slug, type);
   return { worktreeRoot, branchPrefix, branch };
 }
 
@@ -142,7 +164,8 @@ async function main([type, slug, ...extra]) {
     if (extra.length) throw new Error(USAGE);
     checkArgs(type, slug);
     const settings = await readCodexSettings();
-    console.log(JSON.stringify({ ok: true, ...resolveWorktreeNames({ ...settings, slug, type }) }));
+    const id = newBranchId();
+    console.log(JSON.stringify({ ok: true, id, ...resolveWorktreeNames({ ...settings, slug, type, id }) }));
   } catch (error) {
     console.log(JSON.stringify({ ok: false, error: error.message }));
     process.exitCode = 1;

@@ -8,6 +8,7 @@ import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { GIT_ENV } from './helpers/tmprepo.mjs';
+import { buildBranchName, newBranchId } from '../.codex-plugin/worktree.mjs';
 
 const cli = fileURLToPath(new URL('../.codex-plugin/worktree.mjs', import.meta.url));
 const privateText = 'PRIVATE-NATIVE-PROCESS-DATA';
@@ -125,17 +126,23 @@ test('CLI uses the initialized Codex home and defaults, and stops app-server', (
   const { run, codexHome, pidFile } = fixture(t);
   const result = run();
   assert.equal(result.status, 0);
-  assert.deepEqual(result.answer, {
-    ok: true, worktreeRoot: join(codexHome, 'worktrees'), branchPrefix: 'codex/', branch: 'codex/payment-api-bugfix',
-  });
+  const { answer } = result;
+  assert.deepEqual(Object.keys(answer).sort(), ['branch', 'branchPrefix', 'id', 'ok', 'worktreeRoot']);
+  assert.equal(answer.ok, true);
+  assert.match(answer.id, /^[0-9a-f]{8}$/);
+  assert.equal(answer.worktreeRoot, join(codexHome, 'worktrees'));
+  assert.equal(answer.branchPrefix, 'codex/');
+  assert.equal(answer.branch, 'codex/' + answer.id + '-payment-api-bugfix');
   assertStopped(pidFile);
 });
 
 test('CLI uses an absolute root and nested native prefix from config/read', (t) => {
   const root = join(tmpdir(), 'team worktrees');
   const { run } = fixture(t, { 'git-worktree-root': root, 'git-branch-prefix': 'team/codex/' });
-  assert.deepEqual(run(['dev', 'payment-api']), {
-    status: 0, answer: { ok: true, worktreeRoot: root, branchPrefix: 'team/codex/', branch: 'team/codex/payment-api-dev' },
+  const answer = run(['dev', 'payment-api']).answer;
+  assert.match(answer.id, /^[0-9a-f]{8}$/);
+  assert.deepEqual({ ...answer, id: '<id>' }, {
+    ok: true, id: '<id>', worktreeRoot: root, branchPrefix: 'team/codex/', branch: 'team/codex/' + answer.id + '-payment-api-dev',
   });
 });
 
@@ -209,4 +216,16 @@ test('interrupting the resolver stops its detached app-server', { skip: process.
   } finally {
     await events.return();
   }
+});
+
+test('branch id helpers are deterministic on injected bytes and validated', () => {
+  assert.equal(newBranchId(Buffer.from('c3d4e5f6', 'hex')), 'c3d4e5f6');
+  assert.match(newBranchId(), /^[0-9a-f]{8}$/);
+  assert.equal(buildBranchName('team/', 'c3d4e5f6', 'payment-api', 'bugfix'), 'team/c3d4e5f6-payment-api-bugfix');
+  assert.equal(buildBranchName('', 'feedface', 'speccode-test', 'dev'), 'feedface-speccode-test-dev');
+  for (const id of ['C3D4E5F6', 'c3d4e5f', 'c3d4e5f66', '', null, undefined]) {
+    assert.throws(() => buildBranchName('team/', id, 'payment-api', 'bugfix'), /branch id/i);
+  }
+  assert.throws(() => newBranchId(Buffer.alloc(8)), /branch id source/i);
+  assert.throws(() => buildBranchName('team/', 'c3d4e5f6', 'Bad Slug', 'bugfix'), /usage/i);
 });

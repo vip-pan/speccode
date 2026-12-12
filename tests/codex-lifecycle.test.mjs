@@ -30,6 +30,11 @@ const changedPaths = (cwd) => git(cwd, 'diff-tree', '--no-commit-id', '--name-on
 const committed = (cwd, path) => git(cwd, 'show', 'HEAD:' + path);
 const refs = (cwd) => git(cwd, 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads/');
 const worktrees = (cwd) => git(cwd, 'worktree', 'list', '--porcelain');
+const idOf = (prefix, branch) => {
+  const segment = branch.slice(prefix.length, prefix.length + 8);
+  assert.match(segment, /^[0-9a-f]{8}$/);
+  return segment;
+};
 
 async function appServer(codexHome, desktop) {
   const assert = (await import('node:assert/strict')).default;
@@ -96,7 +101,7 @@ function fixture(t, prefix = 'team/codex.+/') {
   function addFeature(cwd, slug, rows = [], type = 'feature') {
     const out = invoke(cwd, ['create-feature', type, slug], true);
     const { worktree, manifestPath } = out;
-    assertWorktree(worktree, 'feature', prefix + slug + '-' + type, slug, nativeRoot);
+    assertWorktree(worktree, 'feature', prefix + idOf(prefix, worktree.branch) + '-' + slug + '-' + type, slug, nativeRoot);
     assert.equal(isAbsolute(manifestPath), false);
     assert.ok(!manifestPath.startsWith('..' + sep));
     const template = readFileSync(join(plugin, 'skills', 'creating-feature', 'feature-template.md'), 'utf8');
@@ -151,7 +156,7 @@ test('staged lifecycle keeps checklist lineage, squash, completion and removal s
   assert.equal(tip(feature.path), plannedTip);
 
   const { worktree: child } = call(feature.path, 'create-child', 'payments');
-  assertWorktree(child, 'child', prefix + 'payments-dev', 'payments', nativeRoot);
+  assertWorktree(child, 'child', prefix + idOf(prefix, feature.branch) + '-payments-dev', 'payments', nativeRoot);
   assert.equal(child.parentBranch, feature.branch);
   assert.equal(child.tip, plannedTip, 'child forks before checklist bookkeeping commit');
   assert.equal(git(feature.path, 'rev-parse', 'HEAD^'), plannedTip);
@@ -336,9 +341,10 @@ test('empty prefix is literal and test ownership stays private to each checkout'
   const foreign = repo(t);
   const { call, reject, addFeature, nativeRoot } = fixture(t, '');
   const { worktree: feature } = addFeature(main, 'local');
-  assert.equal(feature.branch, 'local-feature');
+  assert.match(feature.branch, /^[0-9a-f]{8}-local-feature$/);
   const { worktree: owned } = call(main, 'create-test');
-  assertWorktree(owned, 'test', 'speccode-test', 'speccode-test', nativeRoot);
+  assert.match(owned.branch, /^[0-9a-f]{8}-speccode-test$/);
+  assertWorktree(owned, 'test', owned.branch, 'speccode-test', nativeRoot);
   assert.equal(call(main, 'inspect').test.branch, owned.branch);
   commitFile(owned.path, 'test-only.txt', 'temporary integration\n', 'Simulate integration branch');
   const testTip = tip(owned.path);
@@ -485,7 +491,7 @@ test('failed bookkeeping leaves no committed child row or eligible cleanup', (t)
   reject(feature.path, 'create-child', 'fix');
   assert.equal(tip(feature.path), base);
   assert.equal(committed(feature.path, manifestPath), before);
-  const childBranch = 'team/codex.+/fix-dev';
+  const childBranch = 'team/codex.+/' + idOf('team/codex.+/', feature.branch) + '-fix-dev';
   const recovery = worktrees(main).split('\n\n').find((entry) => entry.includes('branch refs/heads/' + childBranch));
   assert.ok(recovery, 'do not silently delete the newly allocated checkout on bookkeeping failure');
   const childPath = recovery.split('\n')[0].slice('worktree '.length);
@@ -519,4 +525,32 @@ test('squash conflict keeps the parent unmerged without a trailer or a done comm
   assert.equal(refs(main), originalRefs);
   assert.equal(tip(child.path), childTip);
   assert.equal(status(child.path), '');
+});
+
+test('same-shape branches refuse creation regardless of the random id', (t) => {
+  const main = repo(t);
+  const prefix = 'team/codex.+/';
+  const { call, reject } = fixture(t);
+  const legacy = prefix + 'manual-bugfix';
+  git(main, 'branch', legacy);
+  assert.match(reject(main, 'create-feature', 'bugfix', 'manual').error, /same-shape/);
+  git(main, 'branch', '-d', legacy);
+  const shaped = prefix + '12345678-manual-bugfix';
+  git(main, 'branch', shaped);
+  assert.match(reject(main, 'create-feature', 'bugfix', 'manual').error, /same-shape/);
+  git(main, 'branch', '-d', shaped);
+  const remoteShape = 'refs/remotes/origin/' + prefix + '09abcdef-manual-bugfix';
+  git(main, 'update-ref', remoteShape, tip(main));
+  assert.match(reject(main, 'create-feature', 'bugfix', 'manual').error, /same-shape/);
+  git(main, 'update-ref', '-d', remoteShape);
+  const { worktree: fresh } = call(main, 'create-feature', 'bugfix', 'manual');
+  assert.ok(fresh.branch.startsWith(prefix) && /^[0-9a-f]{8}-manual-bugfix$/.test(fresh.branch.slice(prefix.length)));
+  git(main, 'branch', prefix + 'speccode-test');
+  assert.match(reject(main, 'create-test').error, /same-shape/);
+  git(main, 'branch', '-d', prefix + 'speccode-test');
+  git(main, 'branch', prefix + 'feedface-speccode-test');
+  assert.match(reject(main, 'create-test').error, /same-shape/);
+  git(main, 'branch', '-d', prefix + 'feedface-speccode-test');
+  const { worktree: test } = call(main, 'create-test');
+  assert.match(test.branch, /(?:^|\/)[0-9a-f]{8}-speccode-test$/);
 });
