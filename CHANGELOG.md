@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.9.5] - 2026-12-12
 
 > EN: Codex-owned branches now carry an adapter-generated 8-hex id between the native prefix and the title slug; children reuse the parent id, the test checkout gets its own id at creation, same-shape branches are refused and id collisions retry within bounds. Ownership still settles on worktree markers, so in-flight id-less branches keep working and nothing breaks.
 
@@ -370,7 +370,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.4...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.5...HEAD
+[0.9.5]: https://github.com/vip-pan/speccode/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/vip-pan/speccode/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/vip-pan/speccode/compare/v0.9.2...v0.9.3
 [0.9.2]: https://github.com/vip-pan/speccode/compare/v0.9.1...v0.9.2
