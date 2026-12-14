@@ -22,7 +22,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 4bb00fa4-shared-feature-id | — | — | planned | 跨仓库共享 feature-id（引擎、Codex 适配器与多仓生命周期联动） |
+| 4bb00fa4-shared-feature-id | worktree/4bb00fa4-shared-feature-id | — | in_progress | 跨仓库共享 feature-id（引擎、Codex 适配器与多仓生命周期联动） |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。
 
