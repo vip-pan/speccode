@@ -71,6 +71,8 @@ git -C <feature worktree 根> status --porcelain --untracked-files=all -- specco
 
 首次运行:**先向用户呈现第 5–7 项的三项菜单**(归档提交已在 feature 分支上,尚未推送)——选第 5 或第 6 项才执行第 1–4 项;选第 7 项不建 PR、不推送、不清理,直接结束(之后重跑时按「推导进度」表进入——经「查不到 PR」那一行确认尚未建 PR 后重新呈现菜单)。`--resume` 按「推导进度」表进入。
 
+> **多仓关联与 PR 正文**:若归档清单「概要」里的「关联仓库」填有非空且非「无」的值,弹出三项菜单前先提醒用户这是多仓需求,建议先选第 6 项(**PR+不等待**)把各仓 PR 对齐并按清单记录的合并顺序逐个合入(只提示不阻断)。建 PR 时在 PR 正文带上 `Feature-ID: <8位编号>`(从当前 feature 分支提取;无编号旧式分支可省略),并在有「关联仓库」时附上关联仓库与合并顺序说明,便于跨仓检索与评审对齐。
+
 1. 同步 base:`git -C <主仓根> push origin <default-branch>`;non-fast-forward → 中止提示处理分叉。
 2. 建 PR 前探测:`speccode repo-merge-config --cwd .`;`squashOnly:false` → 打印警告「建议在仓库设置启用 squash-only 合并」+ 指路,不阻断;`config:null` → 静默(无法探测)。
 3. `git -C <主仓根> push -u origin <feature 分支>`;pr_tool 建 PR(base=`<default-branch>`, head=`<feature 分支>`);`pr_tool=none` → 打印等效命令并中止。

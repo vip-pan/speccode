@@ -42,15 +42,15 @@ function createFeature(text) {
   text = section(text, '决定类型、标题与分支名', '创建', `
 ## 决定类型、标题
 
-参数给出类型(\`feature|bugfix|refactor|chore\`)与标题则采用;缺项就询问(提供选项)。标题使用小写 ASCII 字母、数字和单连字符分词,不自动转写。分支名由 helper 按 Codex 原生前缀、自动生成的 8 位十六进制标识与类型返回(标识置于标题前、类型收尾),不自行拼接或生成编号;子变更复用父分支标识,测试检出标识在创建时生成。
+参数给出类型(\`feature|bugfix|refactor|chore\`)与标题则采用;缺项就询问(提供选项)。标题使用小写 ASCII 字母、数字和单连字符分词,不自动转写。多仓同一需求还支持可选参数 \`--id <8位小写十六进制>\`(或询问是否复用已有 8 位十六进制标识;未给则自动生成)。分支名由 helper 按 Codex 原生前缀、8 位十六进制标识与类型返回(标识置于标题前、类型收尾),不自行拼接或生成标识;显式标识非法或在本仓已占用时原样报错停止,不得静默替换为随机标识;子变更自动复用父分支标识,测试检出标识在创建时生成。
 `);
   return section(text, '创建', '创建时推送', `
 ## 创建
 
-1. 运行 \`node "$LIFECYCLE" create-feature "<type>" "<slug>"\`,使用返回的 \`worktree.path\`、\`worktree.branch\`、\`worktree.slug\` 和仓库相对 \`manifestPath\`。现有检出一律不切换、不改动。后续失败只报告已完成的步骤,不回滚或删除新检出。
-2. 从**实际加载的本 skill 目录**复制 \`feature-template.md\` 到 \`worktree.path/manifestPath\`。模板标题写实际分支名;目标、动机、范围、不做四条按探索素材填(缺失则写「待补充」并提醒用户),建立记录用当天日期。每个已明确的子变更追加 \`| <子 slug> | — | — | planned | <说明> |\`;子 slug 使用小写 ASCII 字母、数字与单连字符,同项目内避免 slug 和分支冲突。单子变更可沿用 \`worktree.slug\`,不存在列出的子变更时保持空表。不要用分支路径推导清单位置。
+1. 未指定复用标识时运行 \`node "$LIFECYCLE" create-feature "<type>" "<slug>"\`,指定时运行 \`node "$LIFECYCLE" create-feature "<type>" "<slug>" "<id>"\`,使用返回的 \`worktree.path\`、\`worktree.branch\`、\`worktree.slug\`、\`branchId\` 和仓库相对 \`manifestPath\`。现有检出一律不切换、不改动。后续失败只报告已完成的步骤,不回滚或删除新检出。
+2. 从**实际加载的本 skill 目录**复制 \`feature-template.md\` 到 \`worktree.path/manifestPath\`。模板标题写实际分支名;目标、动机、范围、不做与关联仓库(多仓需求填入兄弟仓、主仓/契约锚点与建议合并顺序;单仓留空或写「无」)按探索素材填(目标/动机/范围/不做缺失则写「待补充」并提醒用户),建立记录用当天日期。每个已明确的子变更追加 \`| <子 slug> | — | — | planned | <说明> |\`(有依赖时填入依赖列,跨仓依赖写作 \`<repo>:<sub-slug>\`);子 slug 使用小写 ASCII 字母、数字与单连字符,同项目内避免 slug 和分支冲突。单子变更可沿用 \`worktree.slug\`,不存在列出的子变更时保持空表。不要用分支路径推导清单位置。
 3. 只在新 worktree 里 add 并路径限定 commit **该清单一份文件**: \`git -C "<worktree.path>" add -- "<manifestPath>"\`;\`git -C "<worktree.path>" commit -m "docs(speccode): feature <worktree.slug> - checklist" -- "<manifestPath>"\`。确认成功后用 \`onFeatureCreated\` 钩子(载荷含 \`command\`,\`feature_branch\` 与 \`worktree_branch\` 均为返回的 feature 分支)。
-4. 报告分支、worktree 路径、清单路径,引导从新检出运行 creating-worktree。
+4. 报告分支、\`Feature-ID: <branchId>\`、worktree 路径、清单路径与多仓接力提示(兄弟仓可用 \`/speccode:creating-feature <type> <title> --id <branchId>\` 复用同一标识),引导从新检出运行 creating-worktree。
 `);
 }
 
@@ -65,7 +65,7 @@ function createChild(text) {
 
 1. 用 \`feature.rows\` 取完整子变更 slug(「子变更」列)。参数明确指定则匹配该行;未指定时一个 \`planned\` 行就用它,多个让用户选,没有就询问(空表可提出沿用父标题的候选,不自行开工)。\`in_progress/testing\` 行只在用户明确要求重开且原分支已不存在时可用;已 \`done/cancelled\` 或分支仍存在则停下,不能复用任意同名 ref。
 2. 未规划的变更必须先由用户明确确认 slug、依赖与说明,只在 owned feature 的清单里补 \`planned\` 行和带该 slug 标签的变更记录;同一提交且只提交 \`manifestPath\`。计划外不猜名字、不跳过记录。重新 inspect 读取已提交行。
-3. 在返回的 owned feature 路径运行 \`node "$LIFECYCLE" create-child "<row.slug>"\`(参数是完整清单 slug,不是分支名或自行推导的标题)。helper 创建检出且回写清单行,不重复修改或提交该行;失败停下并报告,不回滚。取返回的 \`worktree.path\` 作新检出路径,确认成功后用 \`onWorktreeCreated\` 钩子(载荷含 \`command\`、父 \`feature_branch\`、子 \`worktree_branch\`)。
+3. 若选定行的 \`row.dependency\` 含 \`:\`(跨仓依赖 \`<repo>:<sub-slug>\`),先提示用户确认对应仓库的该子变更或契约已就绪(只提示不访问外部目录),确认后再继续。在返回的 owned feature 路径运行 \`node "$LIFECYCLE" create-child "<row.slug>"\`(参数是完整清单 slug,不是分支名或自行推导的标题)。helper 创建检出且回写清单行,不重复修改或提交该行;失败停下并报告,不回滚。取返回的 \`worktree.path\` 作新检出路径,确认成功后用 \`onWorktreeCreated\` 钩子(载荷含 \`command\`、父 \`feature_branch\`、子 \`worktree_branch\`)。
 
 **创建后清单提交失败**:不回滚、不重新创建、不强删。如果用户明确同意恢复,重新 \`inspect\` 验证确切检出是 helper 已标记的 owned child,路径、完整分支、\`parentBranch\` 和 \`slug\` 均与原操作一致。核对父分支已提交的原计划/重开行与全部未提交 diff,定位并解决提交失败原因;仅当差异与原创建完全对应,才只补该行的完整分支和 \`in_progress\` 状态,路径限定提交 \`manifestPath\`,再进子检出重新运行 \`context\`。不能唯一核对、父已改变或有其他改动就停下,不伪造所有权标记、不兜底。
 `);
@@ -175,6 +175,7 @@ function finishFeature(text) {
 `);
   text = replace(text, '清单目录不存在(无清单的旧式集成分支)→ 跳过归档;否则 ', '取 live `manifestPath` 所在目录作为待移清单目录;');
   text = replace(text, '提交命令失败时 HEAD 还是上一个提交(旧式集成分支上那是用户自己的提交,可能已经推送)', '提交命令失败时 HEAD 还是上一个提交(可能已经推送)');
+  text = replace(text, 'Feature-ID: <8位编号>`(从当前 feature 分支提取;无编号旧式分支可省略)', 'Feature-ID: <8位标识>`(取当前 owned feature 的 8 位标识)');
   text = replace(text, '首次运行:**先向用户呈现第 5–7 项的三项菜单**', '归档提交、续跑补救或 PR 阶段的修正之后,在 owned feature 根重新 inspect 和 `feature-gate` 核验 committed `archivePath`、门禁与 tip。执行任何 PR/推送动作前确认仍是这一 feature;状态变化时停止并重推导。首次运行:**先向用户呈现第 5–7 项的三项菜单**');
   text = replace(text, '归档目录存在的各行(清单目录已不存在),继续之前先重跑', '仅以 inspect 的已提交 `archivePath` 定位归档(保留原归档日期,不猜测);即使用户显式选择「PR 阶段的修正」也不能跳过本节的归档核对与归档门禁。归档目录存在的各行(清单目录已不存在),继续之前先重跑');
   text = replace(text, '`<feature worktree 根>` = `$(git rev-parse --show-toplevel)`;归档目录', '归档目录');

@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { CONTRACT_VERSION, MCP_PROTOCOL_VERSIONS } from '../lib/contract.mjs';
 import { VERBS, STDIN_MODE, runVerb, readEngineVersion, usedBranchIds, newBranchId } from '../lib/verbs.mjs';
 import { TOOL_META, EXCLUDED_VERBS } from '../lib/mcp.mjs';
-import { makeRepo } from './helpers/tmprepo.mjs';
+import { GIT_ENV, makeRepo } from './helpers/tmprepo.mjs';
 
 const CLI_BIN = fileURLToPath(new URL('../bin/speccode.mjs', import.meta.url));
 const PKG = JSON.parse(readFileSync(fileURLToPath(new URL('../package.json', import.meta.url)), 'utf8'));
@@ -230,4 +230,35 @@ test('new-branch-id logic skips taken ids and fails after 20 collisions (injecte
   assert.equal(r.ok, false);
   assert.match(r.error, /20 attempts/);
   assert.equal(calls, 20);
+});
+
+test('new-branch-id accepts an unused explicit 8-char lowercase hex id and rejects taken or invalid ids', () => {
+  const repo = makeRepo();
+  try {
+    for (const args of [
+      ['branch', 'feature/a1b2c3d4-checkout'],
+      ['update-ref', 'refs/remotes/origin/worktree/e5f6a7b8-cart', 'HEAD'],
+    ]) {
+      const g = spawnSync('git', args, { cwd: repo, encoding: 'utf8' });
+      assert.equal(g.status, 0, g.stderr);
+    }
+    assert.deepEqual(runVerb('new-branch-id', { cwd: repo, id: '1234abcd' }), { ok: true, id: '1234abcd' });
+    for (const taken of ['a1b2c3d4', 'e5f6a7b8']) {
+      const r = runVerb('new-branch-id', { cwd: repo, id: taken });
+      assert.equal(r.ok, false, taken);
+      assert.match(r.error, /already in use/i);
+    }
+    for (const bad of ['', true, null, 12345678, 'A1B2C3D4', '1234abc', '1234abcde', '1234abcg', '1234abcd\n']) {
+      const r = runVerb('new-branch-id', { cwd: repo, id: bad });
+      assert.equal(r.ok, false, String(bad));
+      assert.match(r.error, /8-char lowercase hex/i);
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('new-branch-id tool schema declares optional id property while keeping required empty', () => {
+  assert.deepEqual(TOOL_META['new-branch-id'].inputSchema.required, []);
+  assert.equal(TOOL_META['new-branch-id'].inputSchema.properties.id?.type, 'string');
 });

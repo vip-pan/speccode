@@ -20,7 +20,7 @@ codex plugin add speccode@speccode-local
 
 ### 工作树配置与命名
 
-生成包内的 `.codex-plugin/worktree.mjs <feature|bugfix|refactor|chore|dev> <slug>` 只解析设置与名字。它用 PATH 中的 `codex` 通过本地 app-server 读取宿主级 Desktop 设置（`git-worktree-root` 与 `git-branch-prefix`），不加载仓库层覆盖或 speccode 的 `worktree_dir`。未配置根时使用有效 Codex Home 下的 `worktrees`；未配置前缀时使用 `codex/`，显式空前缀保留。分支名携带 speccode 自生成的 8 位小写十六进制标识:例如前缀 `team/`、标题 `payment-api`、类型 `bugfix` 生成 `team/<标识>-payment-api-bugfix`(标识置于标题前、类型收尾);同标题子变更为 `team/<同一标识>-payment-api-dev`,复用父标识;测试检出为 `team/<创建时生成的标识>-speccode-test`。同形冲突(同前缀下同标题同类型、或同名测试尾段的既有分支,含远端跟踪分支)直接停止,不自动加编号;随机标识与既有分支重名时在限界内换标识重试。原生 app-server 启动可能初始化 Codex Home 中的日志、数据库等运行时文件。
+生成包内的 `.codex-plugin/worktree.mjs <feature|bugfix|refactor|chore|dev> <slug>` 只解析设置与名字。它用 PATH 中的 `codex` 通过本地 app-server 读取宿主级 Desktop 设置（`git-worktree-root` 与 `git-branch-prefix`），不加载仓库层覆盖或 speccode 的 `worktree_dir`。未配置根时使用有效 Codex Home 下的 `worktrees`；未配置前缀时使用 `codex/`，显式空前缀保留。分支名携带 speccode 自生成的 8 位小写十六进制标识:例如前缀 `team/`、标题 `payment-api`、类型 `bugfix` 生成 `team/<标识>-payment-api-bugfix`(标识置于标题前、类型收尾);同标题子变更为 `team/<同一标识>-payment-api-dev`,复用父标识;测试检出为 `team/<创建时生成的标识>-speccode-test`。同形冲突(同前缀下同标题同类型、或同名测试尾段的既有分支,含远端跟踪分支)直接停止,不自动加编号;随机标识与既有分支重名时在限界内换标识重试；多仓同一需求可在 `create-feature <type> <slug> [id]` 传入已有 8 位小写十六进制标识复用（适配器内部做格式与本仓同前缀本地/远端占用校验，不调用引擎编号服务，非法或冲突直接停止，子变更自动继承）。原生 app-server 启动可能初始化 Codex Home 中的日志、数据库等运行时文件。
 
 ### 归属与收尾
 

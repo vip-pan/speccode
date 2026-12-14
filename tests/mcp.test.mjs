@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer, listTools, TOOL_META, EXCLUDED_VERBS } from '../lib/mcp.mjs';
 import { VERBS, STDIN_MODE, runVerb } from '../lib/verbs.mjs';
 import { CONTRACT_VERSION, MCP_PROTOCOL_VERSIONS } from '../lib/contract.mjs';
-import { makeRepo } from './helpers/tmprepo.mjs';
+import { GIT_ENV, makeRepo } from './helpers/tmprepo.mjs';
 
 const MCP_BIN = fileURLToPath(new URL('../bin/speccode-mcp.mjs', import.meta.url));
 const CLI_BIN = fileURLToPath(new URL('../bin/speccode.mjs', import.meta.url));
@@ -255,6 +255,26 @@ test('tools/call exposes parse-branch and new-branch-id with the same results as
   assert.equal(id.result.isError, false);
   assert.match(id.result.structuredContent.id, /^[0-9a-f]{8}$/);
   rmSync(repo, { recursive: true, force: true });
+});
+
+test('tools/call new-branch-id validates explicit id and maps invalid or taken id to isError', () => {
+  const repo = makeRepo();
+  try {
+    const g = spawnSync('git', ['branch', 'feature/a1b2c3d4-checkout'], { cwd: repo, encoding: 'utf8' });
+    assert.equal(g.status, 0, g.stderr);
+    const s = createServer({ runVerb, engineVersion: '0.0.0-test', defaultCwd: repo });
+    const ok = s.handleMessage(req(10, 'tools/call', { name: 'new-branch-id', arguments: { cwd: repo, id: 'deadbeef' } }));
+    assert.equal(ok.result.isError, false);
+    assert.deepEqual(ok.result.structuredContent, { ok: true, id: 'deadbeef' });
+    const clash = s.handleMessage(req(11, 'tools/call', { name: 'new-branch-id', arguments: { cwd: repo, id: 'a1b2c3d4' } }));
+    assert.equal(clash.result.isError, true);
+    assert.equal(clash.result.structuredContent.ok, false);
+    const bad = s.handleMessage(req(12, 'tools/call', { name: 'new-branch-id', arguments: { cwd: repo, id: 'BAD' } }));
+    assert.equal(bad.result.isError, true);
+    assert.equal(bad.result.structuredContent.ok, false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });
 
 test('e2e: a prototype name and a non-string name reach the real server as -32602 unknown tool', async (t) => {

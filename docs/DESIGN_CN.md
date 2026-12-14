@@ -104,7 +104,7 @@ origin/<trunk>               (整个需求一次 PR 落地;feature 分支留作�
 要点:
 
 - **trunk**:主干分支(名称运行时经 `default-branch` verb 解析:`origin/HEAD` → 本地 `main` → 本地 `master` → `"main"`),规格文档 tracked。
-- **feature 分支** `<type>/<8 位编号>-<标题>`(`type` ∈ `feature`、`bugfix`、`refactor`、`chore`):由 `/speccode:creating-feature` 创建为 `worktree_dir` 下的 worktree,只放清单文档。feature 永不放实现;主仓检出的 HEAD 永不被占用——这正是多个需求能并行的基础。
+- **feature 分支** `<type>/<8 位编号>-<标题>`(`type` ∈ `feature`、`bugfix`、`refactor`、`chore`):由 `/speccode:creating-feature` 创建为 `worktree_dir` 下的 worktree,只放清单文档。feature 永不放实现;主仓检出的 HEAD 永不被占用——这正是多个需求能并行的基础。多仓库同一需求可在兄弟仓传入 `--id <8 位十六进制>`(经 `new-branch-id --id` 或 Codex `create-feature <type> <slug> [id]` 做格式与本仓本地/远端唯一性校验,非法或冲突直接报错、不回退随机)复用同一 feature-id,同时保留各仓独立标题与自治清单。
 - **子变更分支** `worktree/<编号>-<标题>`:由 `/speccode:creating-worktree` 从 feature 分支切出;父 feature 由名字里的编号表达。单子变更沿用 feature 的标题。
 - **没有注册表**:feature 的身份就是带清单的分支;子变更的身份就是清单「子变更状态表」里的那一行;「已落地」意味着 feature 分支上有 `Speccode-Sub: <分支>` trailer。worktree 归属按路径判定(在 `worktree_dir` 下),从不按分支名前缀。本设计之前的不带编号 `<type>/<slug>` 分支仍被当作旧式集成分支接受,直到在飞的那些收尾。
 - **`speccode/` 文档在所有分支 tracked**,随 PR 链路上 trunk。
@@ -217,8 +217,8 @@ hook shell 是 fail-open:任何错误都把原始输入原样放行。
 
 speccode 不保存状态文件;会话记忆已退役。命令需要的关于需求身份与进度的一切,都派生自 git 和每个 feature 一份 tracked 文档:清单 `speccode/features/<slug>/feature.md`,由 `/speccode:creating-feature` 创建,只在 feature 分支上编辑(提交带路径限定),由 `/speccode:finishing-feature` 归档到 `speccode/archive/<日期>-<slug>-feature/`。
 
-- **段落**:概要(目标、动机、范围、不做——exploring 的交接)、约定(仓库专属约定,如测试来源与测试命令)、**子变更状态表**、留给 proposing 的细节、**变更记录**。
-- **子变更状态表**:每个子变更一行——标题、分支、依赖、状态、说明。行状态为 `planned | in_progress | testing | done | cancelled`;`creating-worktree` 把 `planned` 行翻为 `in_progress` 并填上分支名,`testing` 翻为 `testing`,`finishing-worktree` 在子变更落地时翻为 `done`。
+- **段落**:概要(目标、动机、范围、不做,以及多仓需求可选的关联仓库与建议合并顺序——exploring 的交接)、约定(仓库专属约定,如测试来源与测试命令)、**子变更状态表**、留给 proposing 的细节、**变更记录**。
+- **子变更状态表**:每个子变更一行——标题、分支、依赖(仓内写 `<子变更>`,跨仓写 `<repo>:<sub-slug>`,`creating-worktree` 仅作提示确认而不读外部目录)、状态、说明。行状态为 `planned | in_progress | testing | done | cancelled`;`creating-worktree` 把 `planned` 行翻为 `in_progress` 并填上分支名,`testing` 翻为 `testing`,`finishing-worktree` 在子变更落地时翻为 `done`;`finishing-feature` 建 PR 在正文写入 `Feature-ID: <id>`,并在记录了关联仓库时提醒先对齐 PR 与按序合并。
 - **变更记录与确认门禁**:变更记录是带日期的列表条目;括号标签 `(<子变更>)` 把它归属到子变更,无标签即 feature 级。未勾选的 `- [ ]` 条目是待确认裁决——确认后改 `- [x]`,驳回则改 `- [x]` 并以「已驳回:」开头、保留。`finishing-worktree` 对带有本子变更标签的待确认记录拒绝落地;`finishing-feature` 对任何待确认记录拒绝收尾。命令绝不代用户改清单里的记录。
 - **落地 = 一个 trailer**:`finishing-worktree` 把子变更 squash 到 feature 分支,提交带 trailer `Speccode-Sub: <子变更分支>`;「已落地」只认这个 trailer(`git log --grep='^Speccode-Sub: <分支>$'`,行首行尾锚定),从不看祖先关系(squash 会丢掉它)。清单行是它的派生视图;不一致时报告,绝不自动修复。
 - **`status` 只读派生一切**:在子变更内报告该子变更的阶段;在 feature 内报告行进度、清单与 trailer 的一致性、待确认记录、子变更 worktree 与测试分支;在 trunk 上列在飞的 feature(带清单、且名字不出现在任何清单分支列里的分支——单子变更沿用 feature 标题,因此带着一份清单副本),并单独标出不属于任何 feature 的 `worktree_dir` 下 worktree。
