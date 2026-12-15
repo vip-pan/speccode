@@ -155,3 +155,9 @@ test('generateBranchId with all defaults returns a fresh well-formed id', () => 
   assert.equal(r.ok, true);
   assert.match(r.id, BRANCH_ID_RE);
 });
+
+import { extractFeatureId } from '../lib/slug.mjs';
+test('feature id across hosts', () => {
+  for (const b of ['feature/abcdef12-api', 'worktree/abcdef12-db', 'codex/abcdef12-order-api-feature', 'abcdef12-ui-chore', 'team/codex/abcdef12-db-dev']) assert.equal(extractFeatureId(b), 'abcdef12');
+  for (const b of [null, 42, 'test/main', 'feature/x', 'my-abcdef12-app-dev', 'codex/ABCDEF12-db-dev', 'codex/abcdef12-x-other']) assert.equal(extractFeatureId(b), undefined);
+});

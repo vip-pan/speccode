@@ -178,10 +178,21 @@ function repository() {
   return { common: currentId.common, repoRoot, current, currentBranch, worktrees, unmanaged, test: tests[0] ?? null };
 }
 
+function featureBranchId(entry) {
+  for (const type of [...FEATURE_TYPES, 'dev']) {
+    const suffix = `-${entry.slug}-${type}`;
+    if (!entry.branch.endsWith(suffix)) continue;
+    const id = entry.branch.slice(0, -suffix.length).slice(-8);
+    return /^[0-9a-f]{8}$/.test(id) ? id : null;
+  }
+  return null;
+}
+
 function inspect(repo) {
   const features = repo.worktrees.filter(({ kind }) => kind === 'feature').map((entry) => {
-    try { return { ...entry, ...view(readFeature(repo.repoRoot, entry)) }; }
-    catch (error) { return { ...entry, error: error.message }; }
+    const item = { ...entry, branchId: featureBranchId(entry) };
+    try { return { ...item, ...view(readFeature(repo.repoRoot, entry)) }; }
+    catch (error) { return { ...item, error: error.message }; }
   });
   return { ...repo, features };
 }

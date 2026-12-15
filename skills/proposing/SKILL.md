@@ -30,6 +30,8 @@ description: "Land exploration conclusions as proposal/design/specs/tasks docume
 - 主动探索需求漏洞:边界场景、错误处理、与既有功能的交互。
 - **定层(建议 + 用户确认)**:文档生成完成后,按复杂度输出三岔定层建议并经向用户提问确认(给出选项,用户可改):**Tier 1**(极小,proposing 产物足以覆盖需求,无 plan 跟进,后续 applying 手动实现)/ **Tier 2**(中小型,大部分场景,后续 writing-plans → SDD 或 executing-plans)/ **Tier 3**(大型或仍有不明确、寻求更优解,后续 brainstorming → writing-plans 硬门禁)。Tier 2/3 建议 MUST 校验 specs/ 下存在非空 delta,否则拒绝该定层(提示降为 Tier 1 或补充 delta)。确认结果写入 proposal.md frontmatter `tier:` 字段。
 
+**多仓分工(按需激活)**:从本仓已提交的父清单读取「概要 → 关联仓库」(按子分支列定位父项,Codex 用 context 的 feature),忽略模板说明、空值和「无」。仅有实际关联或会话明确为多仓时确认共享 Feature-ID 及角色:主仓(契约源)或兄弟仓(消费/协同仓);单仓跳过。不得跨目录读写外部仓库。
+
 ## 生成四类文档
 
 在 `speccode/changes/<slug>/propose/` 下生成(目录不存在则创建):
@@ -47,6 +49,8 @@ description: "Land exploration conclusions as proposal/design/specs/tasks docume
 5. **frontmatter `tier:` 字段**——proposal.md 头部 YAML frontmatter 写入定层确认结果(取值 1|2|3);该字段单写者 = 本命令,其余命令 MUST NOT 修改;tier 只路由流程门禁,不豁免任何质量契约(TDD、code review、全量测试全层适用)。
 
 每写完一个文件展示一行进度("已创建 proposal.md")。全部写完后展示摘要:需求目录路径、四类文档清单、定层结论(tier)。
+
+**多仓文档分工**:多仓时 proposal.md 的 Impact 标 Feature-ID;主仓列受影响兄弟仓,在 design.md 写全接口契约、Schema、兼容性边界与上线顺序。兄弟仓在 Impact 标主仓契约锚点,design.md 只引用结论并写本仓适配和非空 Decisions,不抄协议;轻档仍可省略设计。tasks.md 前置写 `<repo>:<sub-slug>`。契约调整时提示用户在受影响兄弟仓 feature.md 的变更记录添加无子标签的 feature 级 `- [ ]` 待确认条目,不代写。保留 tier、路径和归档规则。
 
 ## 落盘即提交(必须)
 

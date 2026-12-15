@@ -164,6 +164,10 @@ test('run-hook executes configured hook with envelope payload', () => {
   assert.equal(line.feature_branch, 'feature/x');
   assert.equal(line.repo_root, realpathSync(repo));
   assert.ok(!Number.isNaN(Date.parse(line.timestamp)));
+  assert.ok(!Object.hasOwn(line, 'feature_id'));
+  const again = spawnSync('node', [BIN, 'run-hook', '--cwd', repo, '--event', 'onSynced'], {cwd:repo, input:JSON.stringify({command:'syncing', worktree_branch:'worktree/abcdef12-db'}), encoding:'utf8'});
+  assert.equal(again.status, 0);
+  assert.equal(JSON.parse(readFileSync(log, 'utf8').trim().split('\n').at(-1)).feature_id, 'abcdef12');
   rmSync(repo, { recursive: true, force: true });
 });
 

@@ -104,7 +104,7 @@ origin/<trunk>               (整个需求一次 PR 落地;feature 分支留作�
 要点:
 
 - **trunk**:主干分支(名称运行时经 `default-branch` verb 解析:`origin/HEAD` → 本地 `main` → 本地 `master` → `"main"`),规格文档 tracked。
-- **feature 分支** `<type>/<8 位编号>-<标题>`(`type` ∈ `feature`、`bugfix`、`refactor`、`chore`):由 `/speccode:creating-feature` 创建为 `worktree_dir` 下的 worktree,只放清单文档。feature 永不放实现;主仓检出的 HEAD 永不被占用——这正是多个需求能并行的基础。多仓库同一需求可在兄弟仓传入 `--id <8 位十六进制>`(经 `new-branch-id --id` 或 Codex `create-feature <type> <slug> [id]` 做格式与本仓本地/远端唯一性校验,非法或冲突直接报错、不回退随机)复用同一 feature-id,同时保留各仓独立标题与自治清单。
+- **feature 分支** `<type>/<8 位编号>-<标题>`(`type` ∈ `feature`、`bugfix`、`refactor`、`chore`):由 `/speccode:creating-feature` 创建为 `worktree_dir` 下的 worktree,只放清单文档。feature 永不放实现;主仓检出的 HEAD 永不被占用——这正是多个需求能并行的基础。多仓库同一需求可在兄弟仓传入 `--id <8 位十六进制>`(经 `new-branch-id --id` 或 Codex `create-feature <type> <slug> [id]` 做格式与本仓本地/远端唯一性校验,非法或冲突直接报错、不回退随机)复用同一 feature-id,同时保留各仓独立标题与自治清单。 `/speccode:status --repos ../api ../ui --id abcdef12` 只读汇总指定仓库，不保存路径。proposing 由主仓维护契约，兄弟仓按 Feature-ID 引用并记录本地决策。hook 优先保留合法 feature_id，否则按 feature_branch、worktree_branch 派生，无法确定则省略。
 - **子变更分支** `worktree/<编号>-<标题>`:由 `/speccode:creating-worktree` 从 feature 分支切出;父 feature 由名字里的编号表达。单子变更沿用 feature 的标题。
 - **没有注册表**:feature 的身份就是带清单的分支;子变更的身份就是清单「子变更状态表」里的那一行;「已落地」意味着 feature 分支上有 `Speccode-Sub: <分支>` trailer。worktree 归属按路径判定(在 `worktree_dir` 下),从不按分支名前缀。本设计之前的不带编号 `<type>/<slug>` 分支仍被当作旧式集成分支接受,直到在飞的那些收尾。
 - **`speccode/` 文档在所有分支 tracked**,随 PR 链路上 trunk。

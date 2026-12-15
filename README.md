@@ -122,7 +122,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
      speccode/ spec documents and checklists are tracked on every branch and ride the PR up to trunk
 ```
 
-Multi-repository requirements can pass `--id <8-hex>` to `/speccode:creating-feature` (and Codex `create-feature`) so every repository shares the same 8-hex feature-id across branches, checklists, and PRs. See [design doc §3](./docs/DESIGN.md#3-two-layer-branch-topology) for the full topology and key points.
+Multi-repository requirements can pass `--id <8-hex>` to `/speccode:creating-feature` (and Codex `create-feature`) so every repository shares the same 8-hex feature-id across branches, checklists, and PRs. See [design doc §3](./docs/DESIGN.md#3-two-layer-branch-topology) for the full topology and key points. `/speccode:status --repos ../api ../ui --id abcdef12` reads only the listed repositories without saving paths. In proposing, the contract owner maintains the contract; peers reference it by Feature-ID and document local decisions. Hooks preserve a valid feature_id, otherwise derive it from feature_branch then worktree_branch, omitting it if unknown.
 
 ## How We Compare
 

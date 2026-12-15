@@ -83,6 +83,8 @@ test('stages a Codex marketplace with a self-contained plugin and shared compani
   assert.deepEqual(changed.sort(), [...generatedSkills].sort());
 
   const skillText = (name) => read(join(plugin, 'skills', name, 'SKILL.md'));
+  for (const term of ['--repos', '--id', 'branchId', '逐仓', '只读']) assert.ok(skillText('status').includes(term), term);
+  for (const name of ['creating-feature','creating-worktree']) assert.match(skillText(name), /feature_id/);
   assert.doesNotMatch(skillText('creating-feature'), /numbered|<编号>|8 位编号/);
   assert.match(skillText('creating-feature'), /create-feature "<type>" "<slug>"\s+\["<id>"\]|create-feature "<type>" "<slug>" "<id>"/);
   assert.match(skillText('creating-feature'), /Feature-ID/);

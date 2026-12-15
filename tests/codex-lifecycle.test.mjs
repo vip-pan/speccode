@@ -579,3 +579,12 @@ test('create-feature accepts an explicit 8-hex id, inherits it in children, and 
   }
   assert.match(reject(main, 'create-feature', 'feature', 'fresh-api', 'deadbeef', 'extra').error, /invalid Codex lifecycle command or arguments/);
 });
+
+test('inspect recovers id without splitting prefix or slug', t => {
+  const main = repo(t);
+  const {call, addFeature} = fixture(t, 'my-');
+  const created = addFeature(main, 'deadbeef-order-api');
+  const snapshot = call(main, 'inspect');
+  assert.equal(snapshot.features[0].branchId, created.branchId);
+  assert.ok(!Object.hasOwn(snapshot.worktrees.find(w => w.branch === created.worktree.branch), 'branchId'));
+});
