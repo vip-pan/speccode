@@ -24,7 +24,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| 12366699-multi-repo-collab | — | — | planned | Hooks 自动透出 feature_id、跨仓只读 status 汇总与跨仓 proposing 文档分工约定 |
+| 12366699-multi-repo-collab | worktree/12366699-multi-repo-collab | — | in_progress | Hooks 自动透出 feature_id、跨仓只读 status 汇总与跨仓 proposing 文档分工约定 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。依赖列:仓内写 `<子变更>`,跨仓写 `<repo>:<sub-slug>`,无依赖写 `—`。
 
