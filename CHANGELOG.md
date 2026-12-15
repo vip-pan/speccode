@@ -1,4 +1,6 @@
-## [Unreleased]
+## [0.9.6] - 2026-12-15
+
+> EN: multi-repo collaboration now shares one 8-hex feature id across repositories: `new-branch-id` and Codex `create-feature` accept an explicit id, checklists and workflow docs carry cross-repo links and a `Feature-ID:` PR line, `status --repos --id` aggregates read-only views, proposals assign contract ownership, and hooks derive an optional `feature_id`. No contract bump (still 4), no BREAKING change.
 
 ### Added
 
@@ -377,7 +379,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.5...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.6...HEAD
+[0.9.6]: https://github.com/vip-pan/speccode/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/vip-pan/speccode/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/vip-pan/speccode/compare/v0.9.3...v0.9.4
 [0.9.3]: https://github.com/vip-pan/speccode/compare/v0.9.2...v0.9.3
