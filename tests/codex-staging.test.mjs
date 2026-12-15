@@ -84,6 +84,9 @@ test('stages a Codex marketplace with a self-contained plugin and shared compani
 
   const skillText = (name) => read(join(plugin, 'skills', name, 'SKILL.md'));
   assert.doesNotMatch(skillText('creating-feature'), /numbered|<编号>|8 位编号/);
+  assert.match(skillText('creating-feature'), /create-feature "<type>" "<slug>"\s+\["<id>"\]|create-feature "<type>" "<slug>" "<id>"/);
+  assert.match(skillText('creating-feature'), /Feature-ID/);
+  assert.match(skillText('creating-worktree'), /跨仓依赖/);
   assert.match(skillText('creating-worktree'), /planned.*变更记录/);
   assert.match(skillText('creating-worktree'), /清单提交失败[^\n]*parentBranch[^\n]*路径限定提交[^\n]*context/);
   assert.match(skillText('creating-worktree'), /基线失败 MUST 报告/);

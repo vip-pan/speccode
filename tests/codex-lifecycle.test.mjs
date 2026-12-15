@@ -554,3 +554,28 @@ test('same-shape branches refuse creation regardless of the random id', (t) => {
   const { worktree: test } = call(main, 'create-test');
   assert.match(test.branch, /(?:^|\/)[0-9a-f]{8}-speccode-test$/);
 });
+
+test('create-feature accepts an explicit 8-hex id, inherits it in children, and rejects invalid, taken, or same-shape ids', (t) => {
+  const main = repo(t);
+  const prefix = 'team/codex.+/';
+  const { call, reject } = fixture(t);
+  const shared = 'a1b2c3d4';
+  const created = call(main, 'create-feature', 'feature', 'order-api', shared);
+  assert.equal(created.branchId, shared);
+  assert.equal(created.worktree.branch, prefix + shared + '-order-api-feature');
+  const template = readFileSync(fileURLToPath(new URL('../skills/creating-feature/feature-template.md', import.meta.url)), 'utf8');
+  const manifest = template.replace(tableDivider, [tableDivider, '| schema | — | — | planned | db schema |'].join('\n'));
+  commitFile(created.worktree.path, created.manifestPath, manifest, 'Plan order-api');
+  const { worktree: child } = call(created.worktree.path, 'create-child', 'schema');
+  assert.equal(child.branch, prefix + shared + '-schema-dev');
+  assert.match(reject(main, 'create-feature', 'feature', 'other-api', shared).error, /branch id already in use/i);
+  const remoteRef = 'refs/remotes/origin/' + prefix + 'cafebabe-remote-feature';
+  git(main, 'update-ref', remoteRef, tip(main));
+  assert.match(reject(main, 'create-feature', 'feature', 'another-api', 'cafebabe').error, /branch id already in use/i);
+  assert.match(reject(main, 'create-feature', 'feature', 'order-api', 'deadbeef').error, /feature checklist slug already in use/);
+  assert.match(reject(main, 'create-feature', 'feature', 'remote', 'deadbeef').error, /same-shape/);
+  for (const bad of ['', 'A1B2C3D4', 'a1b2c3d', 'a1b2c3d45', 'a1b2c3dg']) {
+    assert.match(reject(main, 'create-feature', 'feature', 'fresh-api', bad).error, /invalid branch id/i);
+  }
+  assert.match(reject(main, 'create-feature', 'feature', 'fresh-api', 'deadbeef', 'extra').error, /invalid Codex lifecycle command or arguments/);
+});

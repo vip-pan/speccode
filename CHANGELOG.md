@@ -1,3 +1,9 @@
+## [Unreleased]
+
+### Added
+
+- 多仓库共享 feature-id 协作支持:引擎 `new-branch-id`(CLI `--id <8位小写十六进制>` 与 MCP 可选 `id` 参数,契约版本仍为 4)与 Codex 适配器 `create-feature <type> <slug> [id]` 支持显式复用已有 8 位十六进制编号,按本仓本地与远端跟踪引用校验格式与唯一性,非法或冲突直接失败且不回退随机;`/speccode:creating-feature` 支持传入或询问复用 `--id` 并输出兄弟仓接力命令;清单模板新增可选「关联仓库」与 `<repo>:<sub-slug>` 跨仓依赖 / 跨仓变更记录约定;`/speccode:creating-worktree` 遇跨仓依赖时提示用户确认对方就绪(不访问外部目录);`/speccode:finishing-feature` 建 PR 在正文写入 `Feature-ID: <id>` 并在多仓场景提醒先对齐 PR 与按序合并。
+
 ## [0.9.5] - 2026-12-12
 
 > EN: Codex-owned branches now carry an adapter-generated 8-hex id between the native prefix and the title slug; children reuse the parent id, the test checkout gets its own id at creation, same-shape branches are refused and id collisions retry within bounds. Ownership still settles on worktree markers, so in-flight id-less branches keep working and nothing breaks.

@@ -310,6 +310,29 @@ test('new-branch-id returns a well-formed id via the CLI', () => {
   rmSync(repo, { recursive: true, force: true });
 });
 
+test('new-branch-id CLI supports --id validation and fails closed on collision or missing value', () => {
+  const repo = makeRepo();
+  try {
+    const b = spawnSync('git', ['branch', 'feature/a1b2c3d4-checkout'], { cwd: repo, encoding: 'utf8', env: GIT_ENV });
+    assert.equal(b.status, 0, b.stderr);
+    const ok = runCli(repo, 'new-branch-id', '--cwd', repo, '--id', 'feedbeef');
+    assert.equal(ok.code, 0);
+    assert.deepEqual(ok.json, { ok: true, id: 'feedbeef' });
+    const clash = runCli(repo, 'new-branch-id', '--cwd', repo, '--id', 'a1b2c3d4');
+    assert.equal(clash.code, 1);
+    assert.equal(clash.json.ok, false);
+    assert.match(clash.json.error, /already in use/i);
+    for (const argv of [['--id'], ['--id='], ['--id', 'A1B2C3D4']]) {
+      const bad = runCli(repo, 'new-branch-id', '--cwd', repo, ...argv);
+      assert.equal(bad.code, 1);
+      assert.equal(bad.json.ok, false);
+      assert.match(bad.json.error, /8-char lowercase hex/i);
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 function runCliStdin(repo, ...args) {
   const input = args.pop();
   const r = spawnSync('node', [BIN, ...args], { cwd: repo, encoding: 'utf8', input });

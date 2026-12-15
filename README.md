@@ -122,7 +122,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
      speccode/ spec documents and checklists are tracked on every branch and ride the PR up to trunk
 ```
 
-See [design doc §3](./docs/DESIGN.md#3-two-layer-branch-topology) for the full topology and key points.
+Multi-repository requirements can pass `--id <8-hex>` to `/speccode:creating-feature` (and Codex `create-feature`) so every repository shares the same 8-hex feature-id across branches, checklists, and PRs. See [design doc §3](./docs/DESIGN.md#3-two-layer-branch-topology) for the full topology and key points.
 
 ## How We Compare
 

@@ -122,7 +122,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
      speccode/ spec 文档与清单在所有分支 tracked,随 PR 上 trunk
 ```
 
-完整拓扑与要点见[设计文档 §3](./docs/DESIGN_CN.md#3-双层分支拓扑图)。
+跨仓库同一需求可在 `/speccode:creating-feature`(及 Codex `create-feature`)传入 `--id <8 位十六进制>` 复用同一 feature-id,贯穿各仓分支、清单与 PR。完整拓扑与要点见[设计文档 §3](./docs/DESIGN_CN.md#3-双层分支拓扑图)。
 
 ## 和谁比
 

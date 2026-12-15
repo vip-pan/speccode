@@ -12,6 +12,7 @@ const KINDS = ['feature', 'child', 'test'];
 const FEATURE_TYPES = ['feature', 'bugfix', 'refactor', 'chore'];
 const STATUSES = ['planned', 'in_progress', 'testing', 'done', 'cancelled'];
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\s\S])/;
+const BRANCH_ID = /^[0-9a-f]{8}$(?![\s\S])/;
 const OID = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const heads = (branch) => 'refs/heads/' + branch;
 const cleanLine = (stdout) => stdout.replace(/\n$/, '');
@@ -245,27 +246,43 @@ function demandShapeFree(repo, branchPrefix, tail) {
   demand(!names.length, 'same-shape branch already exists: ' + names[0]);
 }
 
+function demandIdFree(repo, branchPrefix, id) {
+  const head = branchPrefix + id + '-';
+  const names = git(repo.repoRoot, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/']).stdout.split('\n')
+    .concat(git(repo.repoRoot, ['for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/']).stdout.split('\n'));
+  const clash = names.find((name) => name.startsWith(head));
+  demand(!clash, 'branch id already in use in this repository: ' + id + ' (' + clash + ')');
+}
+
 function defaultBranch(repo) {
   const result = resolveDefaultBranch((args, opts) => git(repo.repoRoot, args, opts));
   return result.branch;
 }
 
-async function create(repo, kind, slug, type, base, parent) {
+async function createWithId(repo, kind, slug, type, base, parent, explicitId) {
   demand(typeof slug === 'string' && SLUG.test(slug), 'invalid worktree slug');
+  if (explicitId !== undefined) {
+    demand(kind === 'feature', 'explicit branch id is only supported for feature creation');
+    demand(typeof explicitId === 'string' && BRANCH_ID.test(explicitId), 'invalid branch id: expected 8-char lowercase hex ([0-9a-f]{8})');
+  }
   const settings = await readCodexSettings();
-  const names = resolveWorktreeNames({ ...settings, slug, type, id: newBranchId() });
+  const names = resolveWorktreeNames({ ...settings, slug, type, id: explicitId ?? newBranchId() });
   demandShapeFree(repo, names.branchPrefix, kind === 'test' ? TEST_SLUG : slug + '-' + type);
   const inherited = parent ? branchIdOf(parent.branch, names.branchPrefix) : null;
+  const fixedId = explicitId ?? inherited;
+  if (explicitId !== undefined) demandIdFree(repo, names.branchPrefix, explicitId);
   let branch;
+  let branchId;
   for (let attempt = 0; ; attempt++) {
-    const id = inherited ?? newBranchId();
+    const id = fixedId ?? newBranchId();
     branch = kind === 'test' ? names.branchPrefix + id + '-' + TEST_SLUG : buildBranchName(names.branchPrefix, id, slug, type);
     try {
       checkBranch(branch);
       branchFree(repo.repoRoot, branch);
+      branchId = id;
       break;
     } catch (error) {
-      if (inherited != null || attempt >= 4) throw error; // Inherited ids cannot be regenerated.
+      if (fixedId != null || attempt >= 4) throw error; // Explicit or inherited ids cannot be regenerated.
     }
   }
   if (parent) { stable(repo, parent); clean(parent); }
@@ -285,11 +302,15 @@ async function create(repo, kind, slug, type, base, parent) {
     writeFileSync(join(id.admin, MARKER), JSON.stringify(owner) + '\n', { flag: 'wx' });
     const worktree = { ...owner, tip: base };
     stable(repo, worktree);
-    return worktree;
+    return { worktree, branchId };
   } catch (error) {
     try { rmdirSync(slot); } catch { /* Do not remove a partial Git checkout. */ }
     throw new Error(error.message + '; creation target was ' + branch + ' at ' + path);
   }
+}
+
+async function create(repo, kind, slug, type, base, parent) {
+  return (await createWithId(repo, kind, slug, type, base, parent)).worktree;
 }
 
 function writeRow(repo, feature, row, branch, status) {
@@ -500,22 +521,25 @@ function remove(repo, branch, purpose, tip) {
 }
 
 async function run([command, ...args]) {
-  const counts = { inspect: 0, context: 0, 'create-feature': 2, 'create-child': 1, 'create-test': 0,
+  const counts = { inspect: 0, context: 0, 'create-feature': [2, 3], 'create-child': 1, 'create-test': 0,
     'rebuild-test': 1, land: 1, 'mark-done': 2, 'feature-gate': 1, 'delivery-target': 0, remove: 3 };
-  demand(Object.hasOwn(counts, command) && args.length === counts[command], 'invalid Codex lifecycle command or arguments');
+  const allowed = counts[command];
+  demand(Object.hasOwn(counts, command) && (Array.isArray(allowed) ? allowed.includes(args.length) : args.length === allowed),
+    'invalid Codex lifecycle command or arguments');
   const repo = repository();
   const [arg, slugOrPurpose, tip] = args;
   if (command === 'inspect') return inspect(repo);
   if (command === 'delivery-target') return deliveryTarget(repo);
   if (command === 'context') return publish(registration(repo, repo.currentBranch, true));
   if (command === 'create-feature') {
+    const explicitId = args.length === 3 ? tip : undefined;
     demand(FEATURE_TYPES.includes(arg), 'invalid feature type');
     demand(!repo.worktrees.some((entry) => entry.kind === 'feature' && entry.slug === slugOrPurpose),
       'feature checklist slug already in use: ' + slugOrPurpose);
     const base = localTip(repo.repoRoot, defaultBranch(repo));
     demand(base, 'cannot find local default branch');
-    const worktree = await create(repo, 'feature', slugOrPurpose, arg, base);
-    return { worktree, manifestPath: manifestFor(worktree.slug) };
+    const { worktree, branchId } = await createWithId(repo, 'feature', slugOrPurpose, arg, base, undefined, explicitId);
+    return { worktree, manifestPath: manifestFor(worktree.slug), branchId };
   }
   if (command === 'create-child') {
     const feature = featureInfo(repo, repo.current);
