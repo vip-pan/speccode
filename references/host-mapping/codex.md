@@ -24,6 +24,8 @@ codex plugin add speccode@speccode-local
 
 ### 归属与收尾
 
+状态报告使用 `.codex-plugin/lifecycle.mjs inspect` 的受管视图。--repos 逐仓只读 inspect，--id 按 features[].branchId 过滤；旧布局 null 不推断，marker 不变。
+
 speccode 用 Git 在 Codex 工作树根下的独立子目录创建检出，但不把它们注册为 Codex 的会话工作树，也不接管 Codex 或用户原有的工作树。归属来自当前仓库的私有 Git 工作树元数据；子变更还须匹配父清单上已提交的完整分支名。先在父清单登记子变更标题，再创建；移动、重建或更名使归属校验失败时应保留检出，不能按路径或前缀认领。
 
 子变更 squash 到父分支，feature 用一次 PR/MR 进入默认分支。清理只在主仓检出运行，不强制移除；有未提交或被 Git 忽略的文件时先自行转移或清理。归档后须由配置的 `gh` / `glab` 对同一个 `origin` 推拉项目确认 PR/MR 的来源仓库、目标分支和合并的 head SHA 都与当前 feature 匹配，才会移除本地 feature 工作树；无法验证时保留。

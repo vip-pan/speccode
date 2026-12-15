@@ -206,3 +206,12 @@ test('runHook falls back to the pipe when the payload cannot be staged, and warn
   assert.match(timedOut.error, /ETIMEDOUT/);
   assert.equal(timedOut.warning, warning);
 });
+
+test('feature_id precedence and omission', () => {
+  const build = fields => buildHookPayload('onProposed', fields, {repoRoot:'/r', cwd:'/r'});
+  const pair = {feature_branch:'feature/abcdef12-api', worktree_branch:'codex/11111111-ui-dev'};
+  assert.equal(build({...pair, feature_id:'00000000'}).feature_id, '00000000');
+  assert.equal(build({...pair, feature_id:'BAD'}).feature_id, 'abcdef12');
+  assert.equal(build({...pair, feature_branch:'feature/x'}).feature_id, '11111111');
+  for (const f of [{}, {feature_id:null}, {feature_id:12345678}, {feature_branch:'feature/x'}]) assert.ok(!Object.hasOwn(build(f), 'feature_id'));
+});

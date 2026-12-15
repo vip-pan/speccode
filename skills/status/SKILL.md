@@ -18,6 +18,9 @@ description: "Read-only, location-aware progress report derived from git and the
 ## 前置
 
 0. **lite 门**:按「引擎可用性」锚点段探测;lite 模式(无引擎)下本命令照常运行,输出与完整模式相同——派生报告是纯 git 与清单;`<default-branch>` 按锚点段降级;`<worktree_dir>` 直接读 config(两种模式同一规则,见第 2 步)。
+   **跨仓只读分流(显式参数)**:显式 `--repos` 或 `--id`(含自然语言等价输入)进入跨仓只读汇总,完成即返回;无参数保留原流程。仅 `--id` 时过滤当前仓并提示可加 `--repos`;仅 `--repos` 时默认取当前受管 feature 或子变更的父标识并注明来源,否则按各仓在飞标识并集分组。显式 `--id` 必须是 8 位小写十六进制,非法则停止,不扩大范围。只读显式路径,不读写全局注册表,不持久化路径,不扫描其他目录,不要求同标题。
+   lite 同效:逐仓使用 `git -C "<repo>"`,路径不可访问、非仓库、未初始化或清单损坏标异常行并继续。逐仓解析主仓根、配置、默认分支,复用前置 3–5,先排除清单列收录的子变更,再按父标识匹配;不得仅凭分支名认领。无在飞匹配时用 `git -C "<repo>" ls-tree -r --name-only <default-branch> -- speccode/archive/`,仅匹配 `speccode/archive/*-<id>-*-feature/feature.md` 标「已归档 / 已交付」,查无则记无匹配,默认分支不可读标无法核验。不 fetch、不切分支、不写清单。按标识分组,逐仓报告仓库、Feature 分支、done/总数、待确认与跨仓来源、跨仓依赖、测试分支和下一步。底部合计在飞行的 done/总数、待确认数,列出全部 done/cancelled、done 均有精确 trailer 且无待确认的可收尾仓库,以及关联仓库中的上线顺序;异常、无匹配和已归档行不计入分母。
+   以上分流完成即返回;无 `--repos` / `--id` 时才继续第 1–6 步。
 1. `speccode read-config --cwd .` 加载 config;为 null → 提示先 `/speccode:init` 并退出。
 2. 取主仓根与分支:`<主仓根>` = `$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")`;`<worktree_dir>` = config 的 `worktree_dir` 字段,缺省 `.speccode/worktrees`(键缺失按缺省;空串或纯空白 MUST 报错退出并提示修正:删掉该键用缺省,或填一个值);`speccode default-branch --cwd .` 取 `branch` 记作 `<default-branch>`;当前分支 `<当前分支>` = `git rev-parse --abbrev-ref HEAD`,其 `/` 之后的部分记作 `<当前 slug>`。凡向 git 传路径一律 `git -C <主仓根>` 与绝对路径;读清单一律从分支上读:`git -C <主仓根> show <分支>:speccode/features/<slug>/feature.md`,MUST NOT 读工作区里的副本。
 3. **清单解析**(三处共用;清单不存在 → 相应段落标「无清单」;某段缺失 → 该段按空处理并提示「清单缺该段」):「子变更状态表」的数据行(不含表头与分隔行;5 列:子变更 / 分支 / 依赖 / 状态 / 说明,列值两端空白去掉;分支列 `—` = 尚未开工);「变更记录」段里以 `- [ ]` 开头的行 = 待确认条目,归属 = 紧跟复选框的括号标签 `(<子 slug>)`(编号 feature 即 `<父编号>-<子标题>`,旧式即 `<slug>`;`<父编号>` = `<父 slug>` 开头的 8 位十六进制),没有标签 = feature 级——MUST NOT 用正文里的子变更名推断归属;`- [x]` 开头的行 = 已确认(正文以「已驳回:」开头的为已驳回,同样算已确认)。

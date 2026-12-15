@@ -28,7 +28,7 @@ const runtime = [
   '> **Codex 伴生入口**:以宿主实际加载的 SKILL.md 所在目录为 `<skill base>`,不要用目标仓库或 PATH 里的其他安装。',
   '> `LIFECYCLE` 是 `<skill base>/../../.codex-plugin/lifecycle.mjs` 的绝对路径;`ENGINE` 是 `<skill base>/../../bin/speccode.mjs` 的绝对路径。每次命令传入带引号的路径和独立的参数。',
   '> 从目标仓库的检出运行 `node "$LIFECYCLE" <命令> …`;读取 stdout 的 JSON,退出非零或 `ok:false` 立即停止并原样报告,不得改用手工 Git 创建、清理或推测归属。未能定位加载目录/脚本时同样停止。',
-  '> 其他引擎命令用 `node "$ENGINE" <verb> --cwd .`。所有 hook 均为 warn-only,失败只报告。',
+  '> 其他引擎命令用 `node "$ENGINE" <verb> --cwd .`。所有 hook 均为 warn-only,失败只报告。已取得本次目标的 branchId 则以 feature_id 透传，null 则省略。',
 ].join('\n');
 
 const initialized = '运行 `node "$ENGINE" read-config --cwd .`;`config:null` → 提示先 `/speccode:init` 并退出。';
@@ -49,7 +49,7 @@ function createFeature(text) {
 
 1. 未指定复用标识时运行 \`node "$LIFECYCLE" create-feature "<type>" "<slug>"\`,指定时运行 \`node "$LIFECYCLE" create-feature "<type>" "<slug>" "<id>"\`,使用返回的 \`worktree.path\`、\`worktree.branch\`、\`worktree.slug\`、\`branchId\` 和仓库相对 \`manifestPath\`。现有检出一律不切换、不改动。后续失败只报告已完成的步骤,不回滚或删除新检出。
 2. 从**实际加载的本 skill 目录**复制 \`feature-template.md\` 到 \`worktree.path/manifestPath\`。模板标题写实际分支名;目标、动机、范围、不做与关联仓库(多仓需求填入兄弟仓、主仓/契约锚点与建议合并顺序;单仓留空或写「无」)按探索素材填(目标/动机/范围/不做缺失则写「待补充」并提醒用户),建立记录用当天日期。每个已明确的子变更追加 \`| <子 slug> | — | — | planned | <说明> |\`(有依赖时填入依赖列,跨仓依赖写作 \`<repo>:<sub-slug>\`);子 slug 使用小写 ASCII 字母、数字与单连字符,同项目内避免 slug 和分支冲突。单子变更可沿用 \`worktree.slug\`,不存在列出的子变更时保持空表。不要用分支路径推导清单位置。
-3. 只在新 worktree 里 add 并路径限定 commit **该清单一份文件**: \`git -C "<worktree.path>" add -- "<manifestPath>"\`;\`git -C "<worktree.path>" commit -m "docs(speccode): feature <worktree.slug> - checklist" -- "<manifestPath>"\`。确认成功后用 \`onFeatureCreated\` 钩子(载荷含 \`command\`,\`feature_branch\` 与 \`worktree_branch\` 均为返回的 feature 分支)。
+3. 只在新 worktree 里 add 并路径限定 commit **该清单一份文件**: \`git -C "<worktree.path>" add -- "<manifestPath>"\`;\`git -C "<worktree.path>" commit -m "docs(speccode): feature <worktree.slug> - checklist" -- "<manifestPath>"\`。确认成功后用 \`onFeatureCreated\` 钩子(载荷含 \`command\`,\`feature_branch\` 与 \`worktree_branch\` 均为返回的 feature 分支，feature_id 取 create-feature 返回的 branchId)。
 4. 报告分支、\`Feature-ID: <branchId>\`、worktree 路径、清单路径与多仓接力提示(兄弟仓可用 \`/speccode:creating-feature <type> <title> --id <branchId>\` 复用同一标识),引导从新检出运行 creating-worktree。
 `);
 }
@@ -65,7 +65,7 @@ function createChild(text) {
 
 1. 用 \`feature.rows\` 取完整子变更 slug(「子变更」列)。参数明确指定则匹配该行;未指定时一个 \`planned\` 行就用它,多个让用户选,没有就询问(空表可提出沿用父标题的候选,不自行开工)。\`in_progress/testing\` 行只在用户明确要求重开且原分支已不存在时可用;已 \`done/cancelled\` 或分支仍存在则停下,不能复用任意同名 ref。
 2. 未规划的变更必须先由用户明确确认 slug、依赖与说明,只在 owned feature 的清单里补 \`planned\` 行和带该 slug 标签的变更记录;同一提交且只提交 \`manifestPath\`。计划外不猜名字、不跳过记录。重新 inspect 读取已提交行。
-3. 若选定行的 \`row.dependency\` 含 \`:\`(跨仓依赖 \`<repo>:<sub-slug>\`),先提示用户确认对应仓库的该子变更或契约已就绪(只提示不访问外部目录),确认后再继续。在返回的 owned feature 路径运行 \`node "$LIFECYCLE" create-child "<row.slug>"\`(参数是完整清单 slug,不是分支名或自行推导的标题)。helper 创建检出且回写清单行,不重复修改或提交该行;失败停下并报告,不回滚。取返回的 \`worktree.path\` 作新检出路径,确认成功后用 \`onWorktreeCreated\` 钩子(载荷含 \`command\`、父 \`feature_branch\`、子 \`worktree_branch\`)。
+3. 若选定行的 \`row.dependency\` 含 \`:\`(跨仓依赖 \`<repo>:<sub-slug>\`),先提示用户确认对应仓库的该子变更或契约已就绪(只提示不访问外部目录),确认后再继续。在返回的 owned feature 路径运行 \`node "$LIFECYCLE" create-child "<row.slug>"\`(参数是完整清单 slug,不是分支名或自行推导的标题)。helper 创建检出且回写清单行,不重复修改或提交该行;失败停下并报告,不回滚。取返回的 \`worktree.path\` 作新检出路径,确认成功后用 \`onWorktreeCreated\` 钩子(载荷含 \`command\`、父 \`feature_branch\`、子 \`worktree_branch\`，feature_id 取 inspect 匹配父项的 branchId)。
 
 **创建后清单提交失败**:不回滚、不重新创建、不强删。如果用户明确同意恢复,重新 \`inspect\` 验证确切检出是 helper 已标记的 owned child,路径、完整分支、\`parentBranch\` 和 \`slug\` 均与原操作一致。核对父分支已提交的原计划/重开行与全部未提交 diff,定位并解决提交失败原因;仅当差异与原创建完全对应,才只补该行的完整分支和 \`in_progress\` 状态,路径限定提交 \`manifestPath\`,再进子检出重新运行 \`context\`。不能唯一核对、父已改变或有其他改动就停下,不伪造所有权标记、不兜底。
 `);
@@ -83,6 +83,9 @@ function status(text) {
 ## 只读报告
 
 ` + inspect + `
+- --repos 或 --id（含自然语言等价输入）优先走跨仓模式。仅 --id 时过滤当前仓并提示可加 --repos；仅 --repos 时默认取当前受管 feature 或子变更的父标识并注明来源，否则按各仓在飞标识并集分组。显式 --id 必须是 8 位小写十六进制，非法则停止，不扩大范围。只读显式路径，不读写全局注册表，不持久化路径，不扫描其他目录，不要求同标题。
+- 逐仓在该路径运行只读 node "$LIFECYCLE" inspect，按 features[].branchId 精确匹配，child 用 parentBranch 找父；null 不猜。路径异常、非受管、features[].error 分别标注并继续。只统计有 manifestPath 的 live 项；无 live 时按默认分支已提交的归档清单核实交付，不能仅凭 archivePath 或标题认定已合并。Codex 归档 slug 不保证含标识，无可靠映射时标无法核验。按标识分组，逐仓报告仓库、Feature 分支、done/总数、待确认与跨仓来源、跨仓依赖、测试分支和下一步。底部合计在飞行的 done/总数、待确认数，列出全部 done/cancelled、done 均有精确 trailer 且无待确认的可收尾仓库，以及关联仓库中的上线顺序；异常、无匹配和已归档行不计入分母。
+- 跨仓模式下 inspect 失败仅停止该仓的核验，报告错误并继续其他仓库。关联仓库和上线顺序从已验证的 feature.tip 和 manifestPath 指定的已提交清单读取（在该仓执行 \`git show "<feature.tip>:<manifestPath>"\`），不读工作区副本。报告后结束；以下分流仅适用于单仓模式。
 - 当前是 owned child:按 \`current.parentBranch\` 精确匹配父 \`features\` 条目,再用 \`current.branch\` 与 \`current.slug\` 精确匹配同一行。没有对应行时报告未登记/可能中断,不自行补行或接管;有则报告行状态、父清单各行、本子变更和 feature 待确认项,以及 \`speccode/changes/<row.slug>/\` 或同 slug 的归档是否存在。用 exact trailer \`current.branch\` 判断是否已落地,不做部分字符串匹配。
 - 当前是 owned feature:报告 \`manifestPath\`/\`archivePath\`、\`done\`/总数、各状态行、待确认 \`pending\`(带 slug 或 feature 级)、trailer 与 \`done\` 双向不一致、登记行对应的 owned 子检出(无则标记未开工/无检出)。先处理待确认项;\`planned\` 走 creating-worktree,未落地走文档链/可选 testing/finishing-worktree;有 trailer 未收尾走 finishing-worktree --resume;全部 done/cancelled 且门禁通过才建议 finishing-feature。
 - 其他位置:总览每个 owned feature 的分支/路径与进度,及匹配其行的 owned child;另列 \`test\` 有无,包括当前测试检出可丢弃的提醒。需要核对测试已包含哪些子变更时,只比较已验证的 owned child tip 是否为 owned test tip 的祖先,不扫描任意同名引用。

@@ -764,3 +764,10 @@ test('the worktree_dir default is spelled the same way everywhere and no verb de
   assert.ok(!read('lib/detect.mjs').includes('DEFAULT_WORKTREE_DIR'), 'the engine no longer defines the default: commands read the config field');
   assert.ok(!read('lib/verbs.mjs').includes('resolve-worktree-dir'), 'the verb is gone');
 });
+
+test('multi-repo entry points in both languages', () => {
+  for (const file of ['README.md','README_CN.md','docs/DESIGN.md','docs/DESIGN_CN.md']) {
+    const text = read(file);
+    for (const term of ['--repos','--id','feature_id','Feature-ID']) assert.ok(text.includes(term), file + ': ' + term);
+  }
+});
