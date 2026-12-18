@@ -2893,3 +2893,23 @@ test('query-pr refuses a bare --number instead of querying a PR called "true"', 
   assert.deepEqual(json, { ok: false, error: 'query-pr requires --number <N>' });
   rmSync(repo, { recursive: true, force: true });
 });
+
+test('write-config checks test_branch before creating or replacing a file', (t) => {
+  const repo = makeRepo();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const path = join(repo, '.speccode', 'config.json');
+  const write = (test_branch) => spawnSync('node', [BIN, 'write-config', '--cwd', repo, '--json-stdin'], {
+    cwd: repo, env: GIT_ENV, input: JSON.stringify({ version: 3, test_branch }), encoding: 'utf8',
+  });
+  assert.equal(write(null).status, 1);
+  assert.equal(existsSync(path), false);
+  assert.equal(write('qa/integration').status, 0);
+  const saved = readFileSync(path);
+  assert.equal(JSON.parse(saved).test_branch, 'qa/integration');
+  for (const name of [' ', 'HEAD', '@', '@{-1}', '-x', 'refs/heads/test', 'origin/test', 'bad..name', 'qa/.bad', 'qa.lock', 'a\0b']) {
+    const result = write(name);
+    assert.equal(result.status, 1, name);
+    assert.match(JSON.parse(result.stdout).error, /test_branch/);
+    assert.deepEqual(readFileSync(path), saved);
+  }
+});

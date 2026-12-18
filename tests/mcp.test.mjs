@@ -165,7 +165,7 @@ test('TOOL_META declares payload/fragment arguments wherever STDIN_MODE needs th
 
 function rpcSession(cwd, messages, bin = MCP_BIN) {
   return new Promise((resolve, reject) => {
-    const child = spawn('node', [bin], { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn('node', [bin], { cwd, env: GIT_ENV, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     child.stdout.on('data', (d) => { out += d; });
@@ -291,4 +291,22 @@ test('e2e: a prototype name and a non-string name reach the real server as -3260
     { code: -32602, message: 'unknown tool: {"toString":1}' },
     { code: -32602, message: 'unknown tool: [1,2]' },
   ]);
+});
+
+test('MCP write-config rejects invalid test_branch without replacing the previous target', async (t) => {
+  const repo = makeRepo();
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const write = (id, test_branch) => req(id, 'tools/call', {
+    name: 'write-config', arguments: { payload: { version: 3, test_branch } },
+  });
+  const { parsed } = await rpcSession(repo, [
+    req(1, 'initialize', { protocolVersion: '2025-06-18' }),
+    write(2, 'staging'), write(3, 'bad..name'),
+    req(4, 'tools/call', { name: 'read-config', arguments: {} }),
+  ]);
+  const [, valid, invalid, read] = parsed;
+  assert.equal(valid.result.isError, false);
+  assert.equal(invalid.result.isError, true);
+  assert.match(invalid.result.structuredContent.error, /test_branch/);
+  assert.equal(read.result.structuredContent.config.test_branch, 'staging');
 });
