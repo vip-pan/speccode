@@ -804,3 +804,19 @@ test('Codex shared target: remerge verified sources once after a peer advances a
   assert.equal(call(main, 'create-test').worktree.branch, w.branch);
   assert.notEqual(w.branch, testTarget);
 });
+
+test('test flow guide: local landing needs no test checkout until create-test', t => {
+  const main = repo(t);
+  const { call, addFeature, nativeRoot } = fixture(t);
+  const { worktree: feature } = addFeature(main, 'local', ['patch']);
+  const { worktree: child } = call(feature.path, 'create-child', 'patch');
+  commitFile(child.path, 'patch.txt', 'local change\n', 'Implement patch');
+  call(child.path, 'land', child.branch);
+  call(child.path, 'mark-done', child.branch, tip(feature.path));
+  call(main, 'remove', child.branch, 'landed', tip(child.path));
+  call(feature.path, 'feature-gate', feature.branch);
+  assert.equal(call(main, 'inspect').test, null);
+  const { worktree } = call(main, 'create-test');
+  assertWorktree(worktree, 'test', worktree.branch, 'speccode-test', nativeRoot);
+  assert.equal(call(main, 'inspect').test.path, worktree.path);
+});

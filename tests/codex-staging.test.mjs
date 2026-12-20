@@ -205,3 +205,26 @@ test('Codex shared target routing', t => {
   assert.match(testing, /最多重试一次/);
   assert.match(skill('reset'), /清除.*test_branch.*之前/);
 });
+
+test('delivery regression advice appears once after gates and before either archive operation', t => {
+  const { dir, destination } = fixture(t);
+  const result = stage(dir, destination);
+  assert.equal(result.status, 0, result.stderr);
+  for (const base of [root, join(destination, 'plugins/speccode')]) {
+    const skill = read(join(base, 'skills/finishing-feature/SKILL.md'));
+    const gate = skill.indexOf('## 门禁(清单为准)');
+    const archive = skill.indexOf('## 归档清单');
+    const start = skill.indexOf('交付前回归提示');
+    const copy = skill.indexOf('cp -R', archive);
+    const move = skill.indexOf(' mv speccode/features/', archive);
+    assert.ok(gate >= 0 && gate < archive && archive < start, base);
+    assert.ok(start < copy && start < move && Math.max(copy, move) < skill.indexOf('## 单 PR 流程'), base);
+    assert.equal(skill.split('交付前回归提示').length, 2);
+    const advice = skill.slice(start, Math.min(copy, move));
+    assert.match(advice, /仅首次正常交付且清单仍在、原门禁已通过/);
+    assert.match(advice, /已归档续跑、补救、无清单与 PR 修正跳过/);
+    assert.match(advice, /来源、构建和覆盖范围.*证据不足说明未核实/);
+    assert.match(advice, /针对性回归或核对匹配构建/);
+    assert.match(advice, /仅提示，不阻塞，不要求测试分支，不自动执行 testing，不改变分支或清单/);
+  }
+});

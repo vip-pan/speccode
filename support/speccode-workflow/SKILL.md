@@ -17,11 +17,12 @@ description: 本仓库(speccode 插件)自身的开发工作流与发布纪律�
 → [Tier 2/3:/speccode:writing-plans → /speccode:subagent-driven-development 或 /speccode:executing-plans 二选一
    | Tier 1:/speccode:applying 按 tasks.md 逐条实现]
 → (有落地文档:/speccode:syncing(delta 合并进 speccode/spec/)→ /speccode:archiving,顺序硬约束)
-→ [/speccode:testing 可选:真实合并进一次性测试分支]
+→ [/speccode:testing 按需临时联测或共享提测]
 → /speccode:finishing-worktree(确认门禁 + 测试门禁 → 带 Speccode-Sub trailer 本地 squash 到 feature 分支,清单行翻 done)
-→ /speccode:finishing-feature(门禁 → 归档清单 → feature 分支单 PR 直通 trunk;每个 feature 都经过)
+→ /speccode:finishing-feature(门禁 → 首次交付仅提示回归 → 归档清单 → feature 分支单 PR 直通 trunk;每个 feature 都经过)
 ```
 
+- 未设 `test_branch` 时归档后直接走本地门禁，无需 CI。需要临时联测才主动运行 `/speccode:testing`。用 `/speccode:init` 配置已有共享目标（如 `staging`）后优先提示联测，不自动执行。共享提测从最新远端先合 feature 再合所选子变更，选择推送后 CI 且确认目标与已验 SHA 后才普通推送。只重跑不推送，禁止强推、删除或重建共享目标。
 - 所有需求同一形态:feature worktree 只放清单,子变更分支放实现;没有注册表,身份与进度从分支名、清单、`Speccode-Sub` trailer 与 `git worktree list` 推导。
 - 「单 PR 直通 trunk」是 finishing-feature 的行为(所有 feature);finishing-worktree 只做本地 squash,不发 PR。
 - 清单归档之后、PR 合并之前的小修正(CI 变红、评审意见、与 trunk 冲突)按 `finishing-feature`「PR 阶段的修正」处理:直接追加提交到 feature 分支,改动了已交付内容就记入归档清单的「变更记录」(只同步 trunk 不记),不另开子变更;超出界限(新增行为、扩大范围)就停下问用户,由用户选择先合并再另开 feature,或手工撤销归档后走新的子变更。

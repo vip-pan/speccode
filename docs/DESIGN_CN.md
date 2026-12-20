@@ -41,11 +41,11 @@ speccode 内置完整的 SDD 方法论(探索 → 文档 → 计划 → 子代�
 
 | 命令 | 作用 | 前置条件(在哪个分支上运行) |
 |---|---|---|
-| `/speccode:init` | 初始化/更新:由 remote URL 探测 PR 工具并经用户确认;询问 worktree 目录与可选 hooks;写入最小 `.speccode/config.json`(config v3);先备份已有 config;探测仓库的 squash 合并设置 | 任意分支(首次通常在 trunk) |
+| `/speccode:init` | 初始化/更新:由 remote URL 探测 PR 工具并经用户确认;询问 worktree 目录、可选的 `test_branch` 与 hooks;写入最小 `.speccode/config.json`(config v3);先备份已有 config;探测仓库的 squash 合并设置 | 任意分支(首次通常在 trunk) |
 | `/speccode:exploring` | 探索需求(不产出文档;结论留在会话上下文、作为清单素材;优先用代码智能工具;出口做三岔需求形态确认,三种形态都通向 creating-feature) | trunk(其余位置仅警告) |
 | `/speccode:creating-feature` | 所有变更的入口:一条编号 feature 分支(`feature|bugfix|refactor|chore/<8 位十六进制编号>-<标题>`)检出在自己的 worktree 里,带 tracked 的清单(预填 `planned` 子变更行);不推送 | 任意检出(不改变任何既有 HEAD) |
 | `/speccode:creating-worktree` | 新增子变更:从 feature 分支切出 `worktree/<编号>-<标题>`,把清单行翻为 `in_progress`,项目 setup 与基线测试 | 在 feature worktree 内 |
-| `/speccode:testing` | 可选:把 feature 分支与所选在飞子变更真实合并(绝不 squash)进检出在 `<worktree_dir>/test/` 的一次性 `test/<default-branch>`,运行记录下来的测试来源;`--ask`、`--clean` | 子变更 worktree、feature worktree,或选一个 feature |
+| `/speccode:testing` | 按需在临时或共享环境真实合并并测试 (`--ask`, `--clean`) | 子变更 worktree、feature worktree,或选一个 feature |
 | `/speccode:finishing-worktree` | 确认门禁与测试门禁,然后带 `Speccode-Sub` trailer 本地 squash 到 feature 分支,复测,清单行 → `done`,清理;无状态 `--resume`;丢弃需逐字输入 `discard` | 在子变更 worktree 内 |
 | `/speccode:finishing-feature` | 每个 feature 的终局:门禁(每行 `done`/`cancelled`,每个 `done` 行各有 trailer;无待确认记录)→ 归档清单 → 单 PR 到 trunk(阻塞到合并)→ 清理;无状态 `--resume`;归档后的小修正直接追加提交到 feature 分支(§8) | 在 feature worktree 内 |
 | `/speccode:status` | 只读、按位置自适应的报告(子变更内 / feature 内 / trunk 总览),派生自 git 与清单,末尾一行 config 摘要;有无引擎输出相同 | 任意位置 |
@@ -92,7 +92,7 @@ worktree/<id>-cart          worktree/<id>-payment          worktree/<id>-search 
    │  文档流(proposing → brainstorming → writing-plans → applying → … → syncing → archiving)
    │  与实现都在这一层
    └── /speccode:finishing-worktree:确认门禁 + 测试门禁 → 本地 squash + Speccode-Sub trailer → 清单行 done
-   │       (它之前可选:/speccode:testing 把子变更真实合并进一次性 test/<default-branch>)
+   │       (按需 /speccode:testing → 临时或共享分支)
    ▼
 feature/<id>-checkout        (feature 头前进;一行只在它的 Speccode-Sub trailer 落在这条分支上后才算已落地)
    │
@@ -123,9 +123,23 @@ origin/<trunk>               (整个需求一次 PR 落地;feature 分支留作�
 8. `/speccode:requesting-code-review` —— 派发审查子代理;用 `/speccode:receiving-code-review` 处理反馈。
 9. `/speccode:syncing` —— 把 delta 并入主规格。
 10. `/speccode:archiving` —— 归档 changes/<slug>/。
-11. (可选)`/speccode:testing` —— 把 feature 分支与所选在飞子变更真实合并进一次性测试分支,在那里运行记录下来的测试来源。
+11. 按需运行 `/speccode:testing`（见[测试流程](#测试流程)）。
 12. `/speccode:finishing-worktree` —— 确认门禁(没有带本子变更标签的待确认记录)、测试门禁、带 `Speccode-Sub` trailer 本地 squash 到 feature 分支、复测、清单行 → `done`、清理子变更 worktree。
 13. `/speccode:finishing-feature` —— 所有行都 `done` 或 `cancelled`(每个 `done` 行各有 trailer)且无待确认记录后:把清单归档到 `speccode/archive/<日期>-<slug>-feature/`,从 feature 分支开唯一的 PR → trunk(阻塞到合并),清理 feature worktree。归档与合并之间的小修正直接追加提交到 feature 分支(§8)。主仓检出全程停在 trunk。
+
+### 测试流程
+
+- A. 本地验证。不配置 `test_branch`。子变更归档后用 `/speccode:finishing-worktree` 执行本地门禁并落地，无需 CI、额外参数或测试分支。
+- B. 临时联测。不配置 `test_branch`，落地前主动运行 `/speccode:testing` 才会准备基于主干的临时检出，供联合验证。通用分支为 `test/<default-branch>`，Codex 按宿主前缀和新编号生成 `<prefix><id>-speccode-test`。
+- C. 共享提测。用 `/speccode:init` 将 `test_branch` 设为已有分支，如 `staging`。归档后优先引导运行 `/speccode:testing`。从最新远端基准先合入 feature，再合入所选子变更。选择推送后 CI 时，确认目标和已验 SHA 后才普通推送。
+
+首次 init 留空即省略该键，再次执行默认保留原值，修改或移除需明确确认。切换模式或目标前，先检查旧检出并将需保留的文件和提交转移到别处，再按原配置执行 `/speccode:testing --clean`。通用宿主在确认临时检出的归属后会执行 `git worktree remove --force` 和 `git branch -D`。共享检出在归属不明、有脏文件或有未推送的独有提交时会保留现场。显式空值、非法短名、默认主干或 `origin` 上的目标不存在、不唯一、不可达时停止，配置非法不得回退到临时模式。
+
+通用宿主的两种联测均在 `<worktree_dir>/test/` 真实合并，本地分支名与共享目标独立。禁止强推、删除或重建共享分支，团队应在服务端禁止强推和删除，并限制分支创建。若目标在最后一次检查后被删除，普通推送仍可能重建它。共享模式下只重跑测试不合入、不推送，只能查看该 SHA 已有的 CI 结果。
+
+推送前先执行所选本地检查。仅当目标正常快进且来源未变时，才可从新基准最多重试一次，按原顺序重新合入相同提交、复验并再次确认新 SHA 后再推送。冲突、历史改写、再次前进或检查失败即停。所选 CI 与人工验收在取得对应 SHA 的结果前均为待验收，结果仅覆盖该构建。
+
+首次交付通过门禁后、清单归档前，`finishing-feature` 核对最终 feature 与现有构建及覆盖证据。混入其他需求、覆盖不全或后续修复时，建议针对性回归。证据不足则标为未核实。提示不阻塞交付，不自动提测，已归档续跑跳过。
 
 ## 5. 文档目录
 
@@ -161,7 +175,7 @@ speccode/
 └── brainstorm/                          # brainstorming 的 visual companion 工件
 ```
 
-- **`config.json`**:全局静态配置——**config v3 是一个标记,不是环境登记表**:必填字段为 `version`(=3)与 `initialized_at`;`init` 另写入 `pr_tool`(由 remote URL 探测、经用户确认)与 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根);`hooks` 只在用户配置时存在。`trunk` / `remote` / 代码智能工具登记 / `language` 是**退役**(历史已删除)字段:旧配置残留的键就是普通未知键——读取时容忍、从不消费——下次 init 整体重写时自然消失。主干名运行时经 `default-branch` verb 解析,从不存进 config。命令直接从 config 读 `worktree_dir` 并套用同一缺省,有无引擎都一样;相对的 `worktree_dir` 按仓库根解析,所以每个命令传路径给 git 时都以 `git -C <主仓根>` 锚定。
+- **`config.json`**:全局静态配置——**config v3 是一个标记,不是环境登记表**:必填字段为 `version`(=3)与 `initialized_at`;`init` 另写入 `pr_tool`(由 remote URL 探测、经用户确认)与 `worktree_dir`(缺省 `.speccode/worktrees`,相对仓库根);可选字段 `"test_branch": "staging"` 指定共享目标。`hooks` 只在用户配置时存在。`trunk` / `remote` / 代码智能工具登记 / `language` 是**退役**(历史已删除)字段:旧配置残留的键就是普通未知键——读取时容忍、从不消费——下次 init 整体重写时自然消失。主干名运行时经 `default-branch` verb 解析,从不存进 config。命令直接从 config 读 `worktree_dir` 并套用同一缺省,有无引擎都一样;相对的 `worktree_dir` 按仓库根解析,所以每个命令传路径给 git 时都以 `git -C <主仓根>` 锚定。
 - **`sdd/`**:SDD 执行工件,属于**当前 worktree 根**(不是主仓根),随 `git worktree remove` 一起清理;同样自忽略。
 - **`brainstorm/`**:visual companion 工件;`reset` 时按询问清理。
 - **改造前遗留的 `state/` 与 `memory/` 目录**无人读取;`reset` 会询问是否删除。

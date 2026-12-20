@@ -55,6 +55,12 @@ feature 的终局:归档清单,feature 分支 → trunk 一次 PR,清理 feature
 
 ## 归档清单
 
+**交付前回归提示**。仅首次正常交付且清单仍在、原门禁已通过时执行。已归档续跑、补救、无清单与 PR 修正跳过。
+
+核对当前 feature 提交与可验证的来源、构建和覆盖范围。done 和 trailer 不证明验收，证据不足说明未核实。
+共享环境混入其他需求、只覆盖部分来源、提测后修复或冲突解决时，说明差异，建议在最终 feature 做针对性回归或核对匹配构建。squash 后 SHA 变化本身不能证明内容不同。
+仅提示，不阻塞，不要求测试分支，不自动执行 testing，不改变分支或清单。
+
 清单目录不存在(无清单的旧式集成分支)→ 跳过归档;否则 `mkdir -p <feature worktree 根>/speccode/archive`;目标目录 `speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`(`-feature` 后缀避免与子变更归档目录撞名;**绝不叠加第二个日期**)。目标已存在 → `cp -R <feature worktree 根>/speccode/features/<父 slug>/. <feature worktree 根>/speccode/archive/<YYYY-MM-DD>-<父 slug>-feature/`,再 `git -C <feature worktree 根> rm -r -q speccode/features/<父 slug>`,不报错;否则 `git -C <feature worktree 根> mv speccode/features/<父 slug> speccode/archive/<YYYY-MM-DD>-<父 slug>-feature`。提交(带路径限定),再核对:
 
 ```bash

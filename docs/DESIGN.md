@@ -41,11 +41,11 @@ Lifecycle:
 
 | Command | Purpose | Prerequisite (branch to run on) |
 |---|---|---|
-| `/speccode:init` | Initialize/update: detect the PR tool from the remote URL and confirm it with the user; ask for the worktree directory and optional hooks; write the minimal `.speccode/config.json` (config v3); back up an existing config first; probe the repository's squash-merge setting | Any branch (first run usually on trunk) |
+| `/speccode:init` | Initialize/update: detect the PR tool from the remote URL and confirm it with the user; ask for the worktree directory, optional `test_branch` and hooks; write the minimal `.speccode/config.json` (config v3); back up an existing config first; probe the repository's squash-merge setting | Any branch (first run usually on trunk) |
 | `/speccode:exploring` | Explore a requirement (produces no documents; conclusions live in the session context and become checklist material; code intelligence tools preferred; ends with the three-way requirement-shape confirmation, all of which lead to creating-feature) | trunk (warning only elsewhere) |
 | `/speccode:creating-feature` | The entry for every change: a numbered feature branch (`feature|bugfix|refactor|chore/<8-hex id>-<title>`) in its own worktree, holding the tracked checklist with prefilled `planned` sub-change rows; never pushes | Any checkout (changes no existing HEAD) |
 | `/speccode:creating-worktree` | Add a sub-change: cut `worktree/<id>-<title>` from the feature branch, flip the checklist row to `in_progress`, project setup and baseline tests | Inside the feature worktree |
-| `/speccode:testing` | Optional: real-merge (never squash) the feature branch and the chosen in-flight sub-changes into the disposable `test/<default-branch>` checked out at `<worktree_dir>/test/`, run the recorded test sources; `--ask`, `--clean` | A sub-change worktree, the feature worktree, or pick a feature |
+| `/speccode:testing` | Optional real merges and tests in a temporary or shared environment (`--ask`, `--clean`) | A sub-change worktree, the feature worktree, or pick a feature |
 | `/speccode:finishing-worktree` | Confirmation gate and test gate, then a local squash onto the feature branch with a `Speccode-Sub` trailer, retest, checklist row → `done`, clean up; stateless `--resume`; discarding requires the literal word `discard` | Inside the sub-change worktree |
 | `/speccode:finishing-feature` | The finale for every feature: gate (every row `done`/`cancelled`, each `done` row with its trailer; no pending change record) → archive the checklist → single PR to trunk (blocks until merged) → clean up; stateless `--resume`; small fixes after the archive go straight onto the feature branch (§8) | Inside the feature worktree |
 | `/speccode:status` | Read-only, location-aware report (inside a sub-change / inside a feature / trunk overview) derived from git and the checklists, with a config summary line; identical with or without the engine | Anywhere |
@@ -92,7 +92,7 @@ worktree/<id>-cart          worktree/<id>-payment          worktree/<id>-search 
    │  The documentation flow (proposing → brainstorming → writing-plans → applying → … → syncing → archiving)
    │  and the implementation happen on this layer
    └── /speccode:finishing-worktree: confirmation gate + test gate → local squash + Speccode-Sub trailer → checklist row done
-   │       (optional before it: /speccode:testing real-merges sub-changes into the disposable test/<default-branch>)
+   │       (/speccode:testing on demand → temporary or shared branch)
    ▼
 feature/<id>-checkout        (the feature head advances; a row counts as landed only when its Speccode-Sub trailer is on this branch)
    │
@@ -123,9 +123,23 @@ The default path from requirement to delivery — the same for every feature:
 8. `/speccode:requesting-code-review` — dispatch a review subagent; process feedback with `/speccode:receiving-code-review`.
 9. `/speccode:syncing` — merge the deltas into the main spec.
 10. `/speccode:archiving` — archive changes/<slug>/.
-11. (Optional) `/speccode:testing` — real-merge the feature branch and the chosen in-flight sub-changes into the disposable test branch and run the recorded test sources there.
+11. Run `/speccode:testing` if needed (see [Test flow](#test-flow)).
 12. `/speccode:finishing-worktree` — confirmation gate (no pending change record tagged for this sub-change), test gate, local squash onto the feature branch with the `Speccode-Sub` trailer, retest, checklist row → `done`, clean up the sub-change worktree.
 13. `/speccode:finishing-feature` — once every row is `done` or `cancelled` (each `done` row with its trailer) and no change record is pending: archive the checklist to `speccode/archive/<date>-<slug>-feature/`, open the single PR from the feature branch → trunk (blocks until merged), clean up the feature worktree. Small fixes between the archive and the merge are committed straight onto the feature branch (§8). The main checkout stays on trunk throughout.
+
+### Test flow
+
+- A. Local checks. Leave `test_branch` unset. After archiving the sub-change, run `/speccode:finishing-worktree` for local checks and landing without CI, extra flags or a test branch.
+- B. Temporary integration. With `test_branch` unset, only an explicit `/speccode:testing` prepares a temporary checkout based on trunk for integration before landing. The generic branch is `test/<default-branch>`. Codex generates `<prefix><id>-speccode-test` using the host prefix and a fresh ID.
+- C. Shared testing. In `/speccode:init`, set `test_branch` to an existing branch such as `staging`. After archiving, follow the recommendation to run `/speccode:testing`. Start from the latest remote tip and merge the feature first, then selected sub-changes. For CI, confirm the target and verified SHA before a normal push.
+
+On first init, leave the answer blank to omit the key. Later runs keep the current value by default. Confirm changes or removal explicitly. To switch modes or targets, inspect the old checkout and save any files and commits you need elsewhere. Then run `/speccode:testing --clean` under the original configuration. On generic hosts, temporary cleanup uses `git worktree remove --force` and `git branch -D` after verifying ownership. Shared cleanup preserves the checkout if ownership is uncertain, files are dirty or unique commits remain unpublished. An explicit empty value, invalid short name, default branch or missing, ambiguous or unreachable target on `origin` stops the operation. Never fall back to temporary testing on invalid configuration.
+
+Both integration flows use real merges in `<worktree_dir>/test/` on generic hosts. The local branch name stays independent of the shared target. Never force-push, delete or rebuild the shared branch. Block force pushes and deletion on the server and restrict branch creation because a normal push can recreate a target deleted after the final check. Rerun-only mode on a shared target neither merges nor pushes and can only inspect existing CI for that SHA.
+
+Run selected local checks before pushing. If the target advances by fast-forward and sources stay unchanged, retry at most once from the new base. Merge the same commits in order, rerun checks and confirm the new SHA again before pushing. Stop on conflicts, rewritten history, further movement or failed checks. Selected CI and manual checks remain pending until results match the tested SHA and cover only that build.
+
+On first delivery, after the gates pass and before checklist archival, `finishing-feature` compares the final feature with available build and coverage evidence. Mixed changes, partial coverage or later fixes may warrant a targeted regression run. Missing evidence means unverified. This reminder never blocks delivery or starts tests, and archived resumes skip it.
 
 ## 5. Documentation Layout
 
@@ -161,7 +175,7 @@ Conventions:
 └── brainstorm/                          # visual-companion artifacts for brainstorming
 ```
 
-- **`config.json`**: the global static config — **config v3 is a marker, not an environment registry**: required fields are `version` (=3) and `initialized_at`; `init` additionally writes `pr_tool` (detected from the remote URL, confirmed with the user) and `worktree_dir` (default `.speccode/worktrees`, relative to the repository root); `hooks` exists only when the user configures it. `trunk` / `remote` / the code-intel tool registry / `language` are **retired** (historical deleted) fields: a leftover key from an older config generation is a plain unknown key — tolerated on read, never consumed — and vanishes the next time init rewrites the config wholesale. The trunk name is resolved at runtime via the `default-branch` verb, never stored in config. Commands read `worktree_dir` straight from the config and apply the same default with or without the engine; a relative `worktree_dir` is resolved against the repository root, which is why every command anchors paths with `git -C <main repo root>`.
+- **`config.json`**: the global static config — **config v3 is a marker, not an environment registry**: required fields are `version` (=3) and `initialized_at`; `init` additionally writes `pr_tool` (detected from the remote URL, confirmed with the user) and `worktree_dir` (default `.speccode/worktrees`, relative to the repository root); Optional `"test_branch": "staging"` selects the shared target. `hooks` exists only when the user configures it. `trunk` / `remote` / the code-intel tool registry / `language` are **retired** (historical deleted) fields: a leftover key from an older config generation is a plain unknown key — tolerated on read, never consumed — and vanishes the next time init rewrites the config wholesale. The trunk name is resolved at runtime via the `default-branch` verb, never stored in config. Commands read `worktree_dir` straight from the config and apply the same default with or without the engine; a relative `worktree_dir` is resolved against the repository root, which is why every command anchors paths with `git -C <main repo root>`.
 - **`sdd/`**: SDD execution artifacts, belonging to the **current worktree root** (not the main repo root), cleaned up together with `git worktree remove`; self-ignored as well.
 - **`brainstorm/`**: visual-companion artifacts; wiped by `reset` on request.
 - **Legacy `state/` and `memory/`** directories from before the state-less design are read by nothing; `reset` offers to remove them.
