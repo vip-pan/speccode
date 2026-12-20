@@ -1,3 +1,17 @@
+## [0.9.7] - 2026-12-21
+
+> EN: Teams can use an existing shared test branch with their current CI, while projects without one can run local checks or start temporary integration tests on demand.
+
+### Added
+
+- 可通过 `/speccode:init` 将可选配置 `test_branch` 设为已有远端分支（如 `staging`），复用团队测试环境和 CI。共享提测以最新远端提交为基准，先合入 feature，再合入所选子变更。仅在确认后普通推送已验证的提交，遇到并发快进最多重新合入、复验并确认一次。禁止强推、重建或删除共享分支。
+- Codex 保留宿主分支前缀和编号，将本地测试检出与远端目标分开管理，防止多个会话重复创建测试检出，并在清理时保护未推送的共享测试提交。
+
+### Changed
+
+- 未配置 `test_branch` 时，子变更归档后直接引导 `finishing-worktree` 执行本地验证。需要联合测试时主动运行 `testing` 即可使用临时检出。已配置共享目标时优先引导提测。
+- `finishing-feature` 在首次交付前提示核对验收范围与最终提交，按风险建议回归，不增加阻塞条件。中英文文档补充三种测试路径和清理注意事项。
+
 ## [0.9.6] - 2026-12-15
 
 > EN: multi-repo collaboration now shares one 8-hex feature id across repositories: `new-branch-id` and Codex `create-feature` accept an explicit id, checklists and workflow docs carry cross-repo links and a `Feature-ID:` PR line, `status --repos --id` aggregates read-only views, proposals assign contract ownership, and hooks derive an optional `feature_id`. No contract bump (still 4), no BREAKING change.
@@ -379,7 +393,8 @@ v2 全量迭代:四层拓扑收敛为三层、SDD 方法论与文档生命周期
 - 「文档剥离四步走」与 finish 阶段 `commit --amend` 折叠:保证 trunk 上功能提交为单一语义 commit,display reset 不误删文档。
 - GitHub / GitLab remote 探测,自动选择 `gh` / `glab` CLI,无 CLI 时降级为打印等效命令。
 
-[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.6...HEAD
+[Unreleased]: https://github.com/vip-pan/speccode/compare/v0.9.7...HEAD
+[0.9.7]: https://github.com/vip-pan/speccode/compare/v0.9.6...v0.9.7
 [0.9.6]: https://github.com/vip-pan/speccode/compare/v0.9.5...v0.9.6
 [0.9.5]: https://github.com/vip-pan/speccode/compare/v0.9.4...v0.9.5
 [0.9.4]: https://github.com/vip-pan/speccode/compare/v0.9.3...v0.9.4
