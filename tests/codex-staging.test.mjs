@@ -180,3 +180,28 @@ test('a changed overlay anchor fails staging without publishing a marketplace', 
   assert.equal(read(file), drifted);
   assert.ok(!existsSync(join(destination, '.agents', 'plugins', 'marketplace.json')));
 });
+
+test('Codex shared target routing', t => {
+  const { dir, destination } = fixture(t);
+  const result = stage(dir, destination);
+  assert.equal(result.status, 0, result.stderr);
+  const skill = name => read(join(destination, 'plugins/speccode/skills', name, 'SKILL.md'));
+  assert.match(skill('init'), /组装.*test_branch/);
+  assert.match(skill('archiving'), /test_branch.*优先引导.*testing/);
+  const testing = skill('testing');
+  assert.doesNotMatch(skill('init') + skill('archiving'), /\blite\b/);
+  assert.match(skill('init'), /test_branch.*逐字段 diff/);
+  assert.match(testing, /speccode-shared-test\/target.json.*speccode-shared-test\.json/);
+  assert.match(testing, /只重跑保持 HEAD 且不推送/);
+  assert.match(testing, /rev-list --first-parent --reverse --parents/);
+  assert.match(testing, /用户确认后、重置前.*全部复验.*远端仍等于 next.*配置、归属、来源、干净状态、HEAD 和第一父链均未变.*reset --keep <next>/);
+  assert.match(testing, /共享模式已有 test 时.*两份内容.*临时模式.*均不存在/);
+  assert.match(testing, /待验收/);
+  assert.doesNotMatch(testing, /test\/<default-branch>|GIT_REFLOG_ACTION|force-with-lease[^\n]*testTarget/);
+  assert.match(testing, /testTarget/);
+  assert.match(testing, /testBase/);
+  assert.ok(testing.includes('git push --no-follow-tags origin <verified-sha>:refs/heads/<testTarget>'));
+  assert.match(testing, /第一父链/);
+  assert.match(testing, /最多重试一次/);
+  assert.match(skill('reset'), /清除.*test_branch.*之前/);
+});

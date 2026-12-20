@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
@@ -114,7 +114,7 @@ function fixture(t, prefix = 'team/codex.+/') {
   }
 
   return {
-    nativeRoot,
+    nativeRoot, cli,
     setPullRequest: (value) => writeFileSync(pullRequest, JSON.stringify(value) + '\n'),
     call: (cwd, ...args) => invoke(cwd, args, true),
     reject: (cwd, ...args) => invoke(cwd, args, false),
@@ -587,4 +587,220 @@ test('inspect recovers id without splitting prefix or slug', t => {
   const snapshot = call(main, 'inspect');
   assert.equal(snapshot.features[0].branchId, created.branchId);
   assert.ok(!Object.hasOwn(snapshot.worktrees.find(w => w.branch === created.worktree.branch), 'branchId'));
+});
+
+test('shared target: owned base and mode protection', t => {
+  const main = repo(t);
+  const team = repo(t);
+  const { call, reject } = fixture(t, 'team/codex/');
+  git(main, 'remote', 'add', 'origin', team);
+  git(team, 'switch', '-c', 'staging');
+  commitFile(team, 'team.txt', 'team', 'team commit');
+  git(team, 'switch', 'main');
+  mkdirSync(join(main, '.speccode'), { recursive: true });
+  const configure = cfg => writeFileSync(join(main, '.speccode/config.json'), JSON.stringify(cfg));
+  configure({ test_branch: 'staging' });
+  const result = call(main, 'create-test');
+  const w = result.worktree;
+  assert.equal(result.testTarget, 'staging');
+  assert.equal(result.testBase, git(team, 'rev-parse', 'staging'));
+  assert.equal(w.tip, result.testBase);
+  assert.match(w.branch, /^team\/codex\/[a-f0-9]{8}-speccode-test$/);
+  reject(main, 'rebuild-test', w.tip);
+  configure({});
+  reject(main, 'create-test');
+  reject(main, 'remove', w.branch, 'test', w.tip);
+  assert.equal(tip(w.path), w.tip);
+});
+
+function sharedFixture(t) {
+  const main = repo(t), team = repo(t);
+  git(main, 'remote', 'add', 'origin', team);
+  git(team, 'switch', '-c', 'qa/integration');
+  commitFile(team, 'baseline', 'one', 'baseline');
+  git(team, 'switch', 'main');
+  mkdirSync(join(main, '.speccode'));
+  const configure = value => writeFileSync(join(main, '.speccode/config.json'), JSON.stringify(value));
+  configure({ test_branch: 'qa/integration' });
+  return { ...fixture(t, ''), main, team, configure };
+}
+
+test('shared target: concurrent create-test leaves one removable checkout', t => {
+  const { main, nativeRoot, cli, call } = sharedFixture(t);
+  const dir = dirname(nativeRoot);
+  const result = join(dir, 'contender.json');
+  // Run a second lifecycle process after branch checks but before Git creates any refs.
+  // Both processes inherit the fixture's isolated GIT_ENV.
+  writeFileSync(join(dir, 'git'), `#!/bin/sh
+if [ "$1 $2" = "worktree add" ] && [ -z "$SPECCODE_CONTENDER" ]; then
+  SPECCODE_CONTENDER=1 "${process.execPath}" "${cli}" create-test > "${result}"
+fi
+export PATH="\${PATH#*:}"
+exec git "$@"
+`, { mode: 0o700 });
+  const w = call(main, 'create-test').worktree;
+  const contender = JSON.parse(readFileSync(result, 'utf8'));
+  assert.equal(contender.ok, false);
+  assert.match(contender.error, /create-test.*lock/);
+  assert.deepEqual(call(main, 'inspect').worktrees.map(entry => entry.path), [w.path]);
+  assert.equal(call(main, 'create-test').worktree.path, w.path);
+  call(main, 'remove', w.branch, 'test', w.tip);
+  assertRemoved(main, w);
+});
+
+test('shared target: invalid config and either default branch fail closed', t => {
+  const { main, team, configure, call, reject } = sharedFixture(t);
+  git(team, 'switch', '-c', 'trunk');
+  for (const value of [null, [], false, ...['', null, 3, 'HEAD', '@', '-bad', 'origin/main',
+    'refs/heads/main', 'a b', 'a..b', 'main', 'trunk'].map(test_branch => ({ test_branch }))]) {
+    configure(value);
+    reject(main, 'create-test');
+  }
+  configure({});
+  const w = call(main, 'create-test').worktree;
+  commitFile(w.path, 'private', 'keep', 'local test');
+  const local = tip(w.path);
+  configure({ test_branch: 'qa/integration' });
+  reject(main, 'create-test');
+  reject(main, 'remove', w.branch, 'test', local);
+  reject(main, 'rebuild-test', local);
+  assert.equal(tip(w.path), local);
+});
+
+test('shared target: clean fast-forward, unpublished work and published cleanup', t => {
+  const { main, team, call, reject } = sharedFixture(t);
+  const w = call(main, 'create-test').worktree;
+  assert.match(w.branch, /^[a-f0-9]{8}-speccode-test$/);
+  git(team, 'switch', 'qa/integration');
+  commitFile(team, 'baseline', 'two', 'advance');
+  const next = tip(team);
+  git(team, 'switch', 'main');
+  writeFileSync(join(w.path, 'extra'), 'dirty');
+  reject(main, 'create-test');
+  rmSync(join(w.path, 'extra'));
+  assert.equal(call(w.path, 'create-test').testBase, next);
+  assert.equal(tip(w.path), next);
+  commitFile(w.path, 'local', 'keep', 'local');
+  const local = tip(w.path);
+  reject(main, 'create-test');
+  reject(main, 'remove', w.branch, 'test', local);
+  assert.equal(tip(w.path), local);
+  git(main, 'push', 'origin', local + ':refs/heads/qa/integration');
+  call(main, 'remove', w.branch, 'test', local);
+  assertRemoved(main, w);
+  assert.equal(call(main, 'create-test').worktree.tip, local);
+});
+
+test('shared target: changed config, rewritten or deleted remote and offline inspect', t => {
+  const { main, team, configure, call, reject } = sharedFixture(t);
+  const w = call(main, 'create-test').worktree;
+  git(team, 'branch', 'other', 'qa/integration');
+  configure({ test_branch: 'other' });
+  function retained() {
+    reject(main, 'create-test');
+    reject(main, 'remove', w.branch, 'test', w.tip);
+    assert.equal(tip(w.path), w.tip);
+  }
+  retained();
+  configure({ test_branch: 'qa/integration' });
+  git(team, 'branch', '-f', 'qa/integration', 'main');
+  retained();
+  git(team, 'branch', '-D', 'qa/integration');
+  retained();
+  git(main, 'remote', 'remove', 'origin');
+  assert.equal(call(main, 'inspect').test.tip, w.tip);
+});
+
+test('shared target: detached remote HEAD and invalid private binding', t => {
+  const { main, team, configure, call, reject } = sharedFixture(t);
+  git(team, 'switch', '--detach');
+  const w = call(main, 'create-test').worktree;
+  const file = join(git(w.path, 'rev-parse', '--absolute-git-dir'), 'speccode-shared-test', 'target.json');
+  const binding = readFileSync(file, 'utf8');
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(binding), base: tip(team) }));
+  reject(main, 'create-test');
+  writeFileSync(file, '{');
+  reject(main, 'remove', w.branch, 'test', w.tip);
+  rmSync(file);
+  writeFileSync(file + '.copy', binding);
+  symlinkSync(file + '.copy', file);
+  reject(main, 'create-test');
+  rmSync(file);
+  configure({});
+  reject(main, 'rebuild-test', w.tip);
+  reject(main, 'remove', w.branch, 'test', w.tip);
+  assert.equal(tip(w.path), w.tip);
+});
+
+test('shared target: lost binding directory cannot expose unpublished history to temporary cleanup', t => {
+  const { main, configure, call, reject } = sharedFixture(t);
+  const w = call(main, 'create-test').worktree;
+  commitFile(w.path, 'private', 'save', 'unpublished');
+  const local = tip(w.path);
+  const admin = git(w.path, 'rev-parse', '--absolute-git-dir');
+  rmSync(join(admin, 'speccode-shared-test'), { recursive: true });
+  configure({});
+  reject(main, 'rebuild-test', local);
+  reject(main, 'remove', w.branch, 'test', local);
+  reject(main, 'create-test');
+  assert.equal(tip(w.path), local);
+});
+
+test('shared target: missing or inconsistent independent marker blocks reuse and cleanup', t => {
+  const { main, call, reject } = sharedFixture(t);
+  const w = call(main, 'create-test').worktree;
+  const marker = join(git(w.path, 'rev-parse', '--absolute-git-dir'), 'speccode-shared-test.json');
+  writeFileSync(marker, JSON.stringify({ name: 'other', base: w.base }));
+  reject(main, 'create-test');
+  rmSync(marker);
+  reject(main, 'create-test');
+  reject(main, 'remove', w.branch, 'test', w.tip);
+  assert.equal(tip(w.path), w.tip);
+});
+
+test('Codex shared target: remerge verified sources once after a peer advances a bare remote', t => {
+  const { call } = fixture(t);
+  const main = repo(t), peer = repo(t);
+  const remote = join(peer, 'origin.git');
+  git(main, 'init', '--bare', '--initial-branch=main', remote);
+  git(main, 'remote', 'add', 'origin', remote);
+  git(main, 'push', 'origin', 'main', 'main:refs/heads/qa/team');
+  const trunk = tip(main);
+  mkdirSync(join(main, '.speccode'));
+  writeFileSync(join(main, '.speccode/config.json'), JSON.stringify({ test_branch: 'qa/team' }));
+  const { worktree: w, testTarget, testBase } = call(main, 'create-test');
+  const ref = 'refs/heads/' + testTarget;
+  git(main, 'switch', '-c', 'source');
+  commitFile(main, 'source', 'ours', 'source');
+  const source = tip(main);
+  function merge(base) {
+    git(w.path, 'merge', '-s', 'ort', '--no-ff', '--no-edit', '--no-autostash', '--no-overwrite-ignore', source);
+    const verified = tip(w.path);
+    assert.equal(git(w.path, 'rev-list', '--first-parent', '--reverse', '--parents', base + '..' + verified),
+      [verified, base, source].join(' '));
+    assert.equal(committed(w.path, 'source'), 'ours');
+    return verified;
+  }
+  const first = merge(testBase);
+  git(peer, 'fetch', remote, ref);
+  git(peer, 'switch', '--detach', 'FETCH_HEAD');
+  commitFile(peer, 'peer', 'theirs', 'peer');
+  git(peer, 'push', remote, 'HEAD:' + ref);
+  const rejected = spawnSync('git', ['push', '--no-follow-tags', 'origin', first + ':' + ref], { cwd: main, env: GIT_ENV });
+  assert.equal(rejected.status, 1);
+  assert.equal(git(remote, 'rev-parse', ref), tip(peer));
+  git(main, 'fetch', '--no-tags', '--refmap=', 'origin', ref);
+  const next = git(main, 'rev-parse', 'FETCH_HEAD');
+  assert.equal(next, tip(peer));
+  git(main, 'merge-base', '--is-ancestor', testBase, next);
+  assert.equal(call(main, 'inspect').test.tip, first);
+  assert.equal(status(w.path), '');
+  git(w.path, 'reset', '--keep', next);
+  const second = merge(next);
+  assert.equal(committed(w.path, 'peer'), 'theirs');
+  git(main, 'push', '--no-follow-tags', 'origin', second + ':' + ref);
+  assert.equal(git(remote, 'rev-parse', ref), second);
+  assert.equal(git(remote, 'rev-parse', 'main'), trunk);
+  assert.equal(call(main, 'create-test').worktree.branch, w.branch);
+  assert.notEqual(w.branch, testTarget);
 });

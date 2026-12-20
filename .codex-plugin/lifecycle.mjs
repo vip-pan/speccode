@@ -270,7 +270,7 @@ function defaultBranch(repo) {
   return result.branch;
 }
 
-async function createWithId(repo, kind, slug, type, base, parent, explicitId) {
+async function createWithId(repo, kind, slug, type, base, parent, { explicitId, sharedName } = {}) {
   demand(typeof slug === 'string' && SLUG.test(slug), 'invalid worktree slug');
   if (explicitId !== undefined) {
     demand(kind === 'feature', 'explicit branch id is only supported for feature creation');
@@ -310,6 +310,14 @@ async function createWithId(repo, kind, slug, type, base, parent, explicitId) {
       'Git created a checkout with unexpected identity');
     const owner = { version: 1, common: repo.common, root, path, branch, slug, kind, base };
     if (parent) owner.parentBranch = parent.branch;
+    if (sharedName) {
+      const dir = bindingDir(id.admin);
+      mkdirSync(dir);
+      const binding = JSON.stringify({ name: sharedName, base });
+      writeFileSync(join(dir, 'target.json'), binding, { flag: 'wx' });
+      writeFileSync(sharedMarker(id.admin), binding, { flag: 'wx' });
+    }
+    if (kind === 'test') demand(testTarget(repo) === (sharedName ?? null), 'test_branch changed');
     writeFileSync(join(id.admin, MARKER), JSON.stringify(owner) + '\n', { flag: 'wx' });
     const worktree = { ...owner, tip: base };
     stable(repo, worktree);
@@ -480,6 +488,89 @@ function protectLocalFiles(entry) {
     'index hides local paths (assume-unchanged or skip-worktree); retain the checkout: ' + entry.path);
 }
 
+function configuredTarget(repo) {
+  const dir = join(repo.repoRoot, '.speccode');
+  if (!lstatSync(join(dir, 'config.json'), { throwIfNoEntry: false })) return null;
+  const config = loadConfig(dir);
+  demand(config && typeof config === 'object' && !Array.isArray(config), 'invalid speccode config');
+  if (!Object.hasOwn(config, 'test_branch')) return null;
+  const name = config.test_branch;
+  demand(typeof name === 'string' && name && !/[\s\0]/u.test(name) && !/^(?:-|origin\/|refs\/)/.test(name) &&
+    name !== 'HEAD' && name !== '@', 'invalid test_branch short name');
+  git(repo.repoRoot, ['check-ref-format', heads(name)]);
+  demand(name !== defaultBranch(repo), 'test_branch cannot be the default branch');
+  return name;
+}
+
+// Publish the binding before the owner marker. A partial binding must never look temporary.
+const bindingDir = admin => join(admin, 'speccode-shared-test');
+const sharedMarker = admin => join(admin, 'speccode-shared-test.json');
+
+function testTarget(repo) {
+  const name = configuredTarget(repo);
+  if (!repo.test) return name;
+  const { admin } = identity(repo.test.path);
+  const dir = bindingDir(admin);
+  const marker = sharedMarker(admin);
+  const stat = lstatSync(dir, { throwIfNoEntry: false });
+  const markerStat = lstatSync(marker, { throwIfNoEntry: false });
+  if (!stat && !markerStat) {
+    demand(!name, 'cannot adopt a temporary test worktree as shared');
+    return null;
+  }
+  const file = join(dir, 'target.json');
+  demand(stat?.isDirectory() && markerStat?.isFile() && lstatSync(file).isFile(), 'invalid shared test binding');
+  const expected = JSON.stringify({ name, base: repo.test.base });
+  demand(name && readFileSync(file, 'utf8') === expected && readFileSync(marker, 'utf8') === expected,
+    'shared test binding changed');
+  return name;
+}
+
+function sharedBase(repo, name) {
+  const root = repo.repoRoot;
+  const ref = heads(name);
+  const symrefs = git(root, ['ls-remote', '--symref', 'origin', 'HEAD']).stdout.split('\n')
+    .filter(line => line.startsWith('ref:'));
+  demand(!symrefs.length || (symrefs.length === 1 && /^ref: refs\/heads\/\S+\tHEAD$/.test(symrefs[0]) &&
+    symrefs[0] !== 'ref: ' + ref + '\tHEAD'), 'invalid or conflicting origin HEAD');
+  git(root, ['fetch', '--no-tags', '--refmap=', 'origin', ref]);
+  const sha = cleanLine(git(root, ['rev-parse', '--verify', 'FETCH_HEAD^{commit}']).stdout);
+  const remote = cleanLine(git(root, ['ls-remote', '--exit-code', '--heads', 'origin', ref]).stdout);
+  demand(OID.test(sha) && remote === sha + '\t' + ref, 'shared test target changed');
+  demand(testTarget(repo) === name, 'test_branch changed');
+  return sha;
+}
+
+function requireIncluded(entry, base) {
+  for (const sha of new Set([entry.base, entry.tip])) {
+    demand(git(entry.path, ['--no-replace-objects', 'merge-base', '--is-ancestor', sha, base],
+      { allowFail: true }).code === 0, 'unpublished local test history or rewritten target');
+  }
+}
+
+async function createTest(repo) {
+  const name = testTarget(repo);
+  const entry = repo.test;
+  if (!name) {
+    if (entry) stable(repo, entry);
+    return { worktree: entry ?? await create(repo, 'test', TEST_SLUG, 'dev', testBase(repo)) };
+  }
+  const base = sharedBase(repo, name);
+  let worktree;
+  if (entry) {
+    requireIncluded(entry, base);
+    clean(entry);
+    protectLocalFiles(entry);
+    stable(repo, entry);
+    if (entry.tip !== base) git(entry.path, ['--no-replace-objects', 'merge', '--ff-only', '--no-edit', '--no-squash', base]);
+    worktree = { ...entry, tip: base };
+    stable(repo, worktree);
+  } else {
+    ({ worktree } = await createWithId(repo, 'test', TEST_SLUG, 'dev', base, undefined, { sharedName: name }));
+  }
+  return { worktree, testTarget: name, testBase: base };
+}
+
 function testBase(repo) {
   const trunk = defaultBranch(repo);
   const remote = git(repo.repoRoot, ['show-ref', '--verify', '--hash', 'refs/remotes/origin/' + trunk], { allowFail: true });
@@ -489,6 +580,7 @@ function testBase(repo) {
 }
 
 function rebuildTest(repo, expectedTip) {
+  demand(!testTarget(repo), 'shared test worktrees cannot be rebuilt');
   const test = repo.test;
   demand(test && OID.test(expectedTip) && test.tip === expectedTip, 'owned test worktree or its expected tip changed');
   clean(test);
@@ -518,6 +610,8 @@ function remove(repo, branch, purpose, tip) {
     checkDelivered(repo, feature);
   } else {
     demand(purpose === 'test', 'invalid test worktree cleanup purpose');
+    const name = testTarget(repo);
+    if (name) requireIncluded(worktree, sharedBase(repo, name));
   }
   clean(worktree);
   protectLocalFiles(worktree);
@@ -537,6 +631,21 @@ async function run([command, ...args]) {
   const allowed = counts[command];
   demand(Object.hasOwn(counts, command) && (Array.isArray(allowed) ? allowed.includes(args.length) : args.length === allowed),
     'invalid Codex lifecycle command or arguments');
+  if (command === 'create-test') {
+    const lock = join(identity(process.cwd()).common, 'speccode-create-test.lock');
+    try {
+      mkdirSync(lock);
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      throw new Error('create-test lock exists: ' + lock + '; retry after the active operation finishes');
+    }
+    try {
+      // Read ownership under the lock and hold it through asynchronous creation.
+      return await createTest(repository());
+    } finally {
+      rmdirSync(lock);
+    }
+  }
   const repo = repository();
   const [arg, slugOrPurpose, tip] = args;
   if (command === 'inspect') return inspect(repo);
@@ -549,7 +658,7 @@ async function run([command, ...args]) {
       'feature checklist slug already in use: ' + slugOrPurpose);
     const base = localTip(repo.repoRoot, defaultBranch(repo));
     demand(base, 'cannot find local default branch');
-    const { worktree, branchId } = await createWithId(repo, 'feature', slugOrPurpose, arg, base, undefined, explicitId);
+    const { worktree, branchId } = await createWithId(repo, 'feature', slugOrPurpose, arg, base, undefined, { explicitId });
     return { worktree, manifestPath: manifestFor(worktree.slug), branchId };
   }
   if (command === 'create-child') {
@@ -567,10 +676,6 @@ async function run([command, ...args]) {
       throw new Error(error.message + '; child checkout retained for recovery: ' + worktree.branch + ' at ' + worktree.path);
     }
     return publish(registration(repository(), worktree.branch));
-  }
-  if (command === 'create-test') {
-    if (repo.test) { stable(repo, repo.test); return { worktree: repo.test }; }
-    return { worktree: await create(repo, 'test', TEST_SLUG, 'dev', testBase(repo)) };
   }
   if (command === 'rebuild-test') return rebuildTest(repo, arg);
   if (command === 'land') return land(repo, arg);
