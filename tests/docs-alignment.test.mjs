@@ -771,3 +771,32 @@ test('multi-repo entry points in both languages', () => {
     for (const term of ['--repos','--id','feature_id','Feature-ID']) assert.ok(text.includes(term), file + ': ' + term);
   }
 });
+
+test('test flow guide distinguishes local gates, temporary integration and shared CI', () => {
+  for (const doc of [README.en, README.cn, DESIGN.en, DESIGN.cn]) {
+    const scenario = label => doc.split('\n').find(line => line.startsWith('- ' + label + '.')) ?? '';
+    for (const label of ['A', 'B']) {
+      assert.match(scenario(label), /test_branch` unset|不配置 `test_branch`/);
+    }
+    assert.match(scenario('A'), /test_branch.*finishing-worktree.*(without CI|无需 CI)/);
+    assert.match(scenario('B'), /test_branch.*testing.*test\/<default-branch>.*Codex.*speccode-test/);
+    assert.match(scenario('C'), /feature first, then selected sub-changes|先合入 feature，再合入所选子变更/);
+    assert.match(scenario('C'), /normal push|普通推送/);
+    assert.match(doc, /Never force-push, delete or rebuild the shared branch|禁止强推、删除或重建共享分支/);
+    assert.match(scenario('C'), /init.*test_branch.*staging.*testing.*feature.*(confirm|确认).*SHA/);
+  }
+});
+
+test('test flow guide covers forced temporary cleanup and remote recreation', () => {
+  for (const doc of [DESIGN.en, DESIGN.cn]) {
+    assert.match(doc, /files and commits.*--clean|文件和提交.*--clean/);
+    assert.match(doc, /worktree remove --force.*branch -D/);
+    assert.match(doc, /restrict branch creation.*normal push.*recreate|限制分支创建.*普通推送.*重建/);
+  }
+});
+
+test('Codex testing guide points to the source checkout for unpackaged design docs', () => {
+  const mapping = read('references/host-mapping/codex.md');
+  assert.match(mapping, /源码检出.*`docs\/DESIGN_CN\.md`/);
+  assert.doesNotMatch(mapping, /\]\(\.\.\/\.\.\/docs\/DESIGN_CN\.md/);
+});

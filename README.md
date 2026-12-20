@@ -70,8 +70,14 @@ For the full path from requirement to PR, see [The Basic Workflow](#the-basic-wo
 5. **applying** (tiny changes) or **writing-plans + subagent-driven-development / executing-plans** — implement.
 6. **requesting-code-review** — dispatch a review subagent; process feedback technically.
 7. **syncing → archiving** — merge the delta into the spec master, archive the change.
-8. **finishing-worktree** — confirmation gate, test gate, then a local squash onto the feature branch with a `Speccode-Sub` trailer; the checklist row flips to `done`. (**testing** is an optional step before it: real-merge the sub-changes into a disposable test branch and run your tests there.)
+8. **finishing-worktree** — confirmation gate, test gate, then a local squash onto the feature branch with a `Speccode-Sub` trailer; the checklist row flips to `done`. Run **testing** first if you need integration coverage.
 9. **finishing-feature** — once every row is `done` or `cancelled` (and no change record is pending), archive the checklist and open the single PR → trunk.
+
+[Choose a test flow](./docs/DESIGN.md#test-flow) before landing.
+
+- A. Local checks. Leave `test_branch` unset. After archiving the sub-change, run `/speccode:finishing-worktree` for local checks and landing without CI, extra flags or a test branch.
+- B. Temporary integration. With `test_branch` unset, only an explicit `/speccode:testing` prepares a temporary checkout based on trunk for integration before landing. The generic branch is `test/<default-branch>`. Codex generates `<prefix><id>-speccode-test` using the host prefix and a fresh ID.
+- C. Shared testing. In `/speccode:init`, set `test_branch` to an existing branch such as `staging`. After archiving, follow the recommendation to run `/speccode:testing`. Start from the latest remote tip and merge the feature first, then selected sub-changes. For CI, confirm the target and verified SHA before a normal push. Never force-push, delete or rebuild the shared branch.
 
 ## See It in Action
 
@@ -117,7 +123,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
    ▲        checklist only, in its        └── worktree/<id>-payment
    │        own worktree                       │  document flow + implementation happen on this layer
    │                                           └── /speccode:finishing-worktree: local squash + Speccode-Sub trailer → checklist row done
-   │                                           (optional before it: /speccode:testing real-merges into a disposable test branch)
+   │                                           (/speccode:testing on demand → temporary or shared branch)
    └── /speccode:finishing-feature: gates → archive the checklist → single PR → trunk
      speccode/ spec documents and checklists are tracked on every branch and ride the PR up to trunk
 ```

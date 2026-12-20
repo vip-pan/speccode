@@ -70,8 +70,14 @@
 5. **applying**(极小需求)或 **writing-plans + subagent-driven-development / executing-plans** —— 实现。
 6. **requesting-code-review** —— 派发审查子代理,技术化处理反馈。
 7. **syncing → archiving** —— delta 并入规格主档,归档本次变更。
-8. **finishing-worktree** —— 确认门禁、测试门禁,然后本地 squash 到 feature 分支并带 `Speccode-Sub` trailer,清单行翻为 `done`。(它之前可选 **testing**:把子变更真实合并进一次性测试分支,在那里跑测试。)
+8. **finishing-worktree** —— 确认门禁、测试门禁,然后本地 squash 到 feature 分支并带 `Speccode-Sub` trailer,清单行翻为 `done`。需要联测时先运行 **testing**。
 9. **finishing-feature** —— 所有行都 `done` / `cancelled` 且无待确认记录后,归档清单,开唯一的 PR → trunk。
+
+落地前[选择测试流程](./docs/DESIGN_CN.md#测试流程)。
+
+- A. 本地验证。不配置 `test_branch`。子变更归档后用 `/speccode:finishing-worktree` 执行本地门禁并落地，无需 CI、额外参数或测试分支。
+- B. 临时联测。不配置 `test_branch`，落地前主动运行 `/speccode:testing` 才会准备基于主干的临时检出，供联合验证。通用分支为 `test/<default-branch>`，Codex 按宿主前缀和新编号生成 `<prefix><id>-speccode-test`。
+- C. 共享提测。用 `/speccode:init` 将 `test_branch` 设为已有分支，如 `staging`。归档后优先引导运行 `/speccode:testing`。从最新远端基准先合入 feature，再合入所选子变更。选择推送后 CI 时，确认目标和已验 SHA 后才普通推送。禁止强推、删除或重建共享分支。
 
 ## 看它干活
 
@@ -117,7 +123,7 @@ origin/<trunk> ── feature/<id>-checkout ──┬── worktree/<id>-cart  
    ▲        只放清单,在自己的             └── worktree/<id>-payment
    │        worktree 里                          │  文档流 + 实现都在这一层
    │                                             └── /speccode:finishing-worktree:本地 squash + Speccode-Sub trailer → 清单行 done
-   │                                             (它之前可选:/speccode:testing 真实合并进一次性测试分支)
+   │                                             (按需 /speccode:testing → 临时或共享分支)
    └── /speccode:finishing-feature:门禁 → 归档清单 → 单 PR → trunk
      speccode/ spec 文档与清单在所有分支 tracked,随 PR 上 trunk
 ```

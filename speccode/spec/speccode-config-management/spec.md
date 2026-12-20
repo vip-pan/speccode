@@ -12,7 +12,7 @@
 
 init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"gh" | "glab" | "none"`,init 经 remote URL 猜测并经用户确认写入;`query-pr` 在缺失或 `none` 时拒绝实际查询)、`worktree_dir`(worktree 基础目录,缺省 `".speccode/worktrees"`,相对仓库根;命令正文直接读取该字段,引擎没有对应的 verb,引擎模式与 lite 模式同一规则)。
 
-可选字段:`hooks`(事件名 → shell 命令字符串;缺失视为全部事件无 hook,见 hook-event-integration)。
+可选字段:`test_branch`（origin 下已有共享测试分支短名，缺省时 MUST NOT 自动补值）、`hooks`(事件名 → shell 命令字符串;缺失视为全部事件无 hook,见 hook-event-integration)。
 
 `trunk`、`remote`、`code_intel_tools`、`language` 为历史已删除字段:引擎不定义退役字段机制,字段集之外的未知键(含上述四键与更早版本的 `host`、`worktree_prefix`)在读取时按普通未知键容忍与忽略,不产出警告、不被引擎消费、不进 init 字段 diff;init 整体重写 config 时它们自然消失(沿用既有未知键语义,不设特殊清理机制)。
 
@@ -65,6 +65,9 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 - **THEN** 仅新增一份备份,不删除任何既有文件
 
 ### Requirement: init 字段级幂等
+
+init SHALL 支持 test_branch。首次留空省略，已配置时修改或移除需确认。reset 可清除此键但不得删除共享远端。完整引擎和 lite 均须核验短名、默认主干和远端存在性。
+
 `/speccode:init` 二次执行时 MUST 按字段逐个询问 `[旧值]→[新值]` diff,而非整体覆盖。
 
 #### Scenario: 字段未变化
@@ -74,6 +77,10 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 #### Scenario: 字段值变化
 - **WHEN** 二次 init 时 `worktree_dir` 字段从 `".speccode/worktrees"` 变为 `".wt"`
 - **THEN** 命令 MUST 显示 diff 并询问用户确认是否更新,只有用户确认后才写入
+
+#### Scenario: 目标不安全或无法确认
+- **WHEN** 指定默认主干、非法或不存在的目标，或无法确认远端
+- **THEN** 停止并保留现有配置
 
 ### Requirement: 时间戳格式
 所有时间字段(`initialized_at`、`created_at`、`completed_at`) MUST 使用 ISO 8601 UTC 格式(如 `2026-07-08T12:34:56Z`)。
@@ -128,8 +135,24 @@ init 默认写入(形状上可选、缺省语义由消费方定义):`pr_tool`(`"
 
 ### Requirement: config 形状契约与校验
 
-引擎 SHALL 提供纯函数形状校验器 `validateConfigShape(config)`,产出警告字符串数组、MUST NOT 抛错:`pr_tool` 非枚举、`worktree_dir` 非字符串、`hooks` 非字符串映射各产出警告;历史已删除字段(`trunk`/`remote`/`code_intel_tools`/`language` 等)按未知键对待,MUST NOT 产出警告(与「config.json 字段集」的历史字段容忍语义一致)。引擎 MUST NOT 提供任何 state 校验器或 lint verb;`loadConfig` 的返回形状与容错语义 MUST NOT 因本变更改变。
+引擎 SHALL 提供纯函数形状校验器 `validateConfigShape(config)`,产出警告字符串数组、MUST NOT 抛错:`pr_tool` 非枚举、`worktree_dir` 非字符串、`hooks` 非字符串映射各产出警告；显式 `test_branch` 为非字符串、空白、含空格或以 origin/、refs/ 开头时也 SHALL 产出警告;历史已删除字段(`trunk`/`remote`/`code_intel_tools`/`language` 等)按未知键对待,MUST NOT 产出警告(与「config.json 字段集」的历史字段容忍语义一致)。引擎 MUST NOT 提供任何 state 校验器或 lint verb;`loadConfig` 的返回形状与容错语义 MUST NOT 因本变更改变。
 
 #### Scenario: 历史字段不产出警告
 - **WHEN** `config.json` 含已删除字段 `trunk`
 - **THEN** `validateConfigShape` MUST 返回空数组,`read-config` 的 `config` 原样含该键
+
+#### Scenario: 已有配置未指定共享分支
+- **WHEN** 配置不含 test_branch
+- **THEN** 不产生该字段的警告，也不推断远端目标
+
+### Requirement: 共享测试目标写入保护
+
+提供 test_branch 时，写入方 MUST 仅接受有效 Git 分支短名，拒绝空值、HEAD、选项式参数、引用简写和 origin/、refs/ 前缀。校验失败 MUST 在原子写前停止并指出字段名。配置持久化不依赖网络。
+
+#### Scenario: 合法分层命名
+- **WHEN** 写入 test_branch 为 qa/integration
+- **THEN** 原样保存，读取值一致
+
+#### Scenario: 非法目标
+- **WHEN** CLI 或 MCP 提交 test_branch 为 null、空白、origin/staging 或 bad..name
+- **THEN** 操作失败，已有文件保持原样，缺省文件不会创建

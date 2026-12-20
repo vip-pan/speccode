@@ -103,9 +103,9 @@ function reset(text) {
 - 读主仓 config(\`node "$ENGINE" read-config --cwd .\`);缺失则跳过字段与备份步骤。\`worktree_dir\` 是其他宿主可用的设置:Codex 不读取它作为位置或归属来源,如果存在就原样保留其值,不提供清除选项。
 `);
   text = replace(text, '- `pr_tool` / `worktree_dir` / `hooks`(若存在)。', '- `pr_tool` / `hooks`(若存在)。');
-  text = line(text, '2. 清理 worktree:', '2. 仅对存在的 owned `test` 询问是否清理,给出路径、分支和 tip;同意后先离开该检出,在主仓运行 `node "$LIFECYCLE" remove "<test.branch>" test "<expected-tip>"`。' + removeSnapshot + ' 脏或无法安全清理则停止,不强制删除、不 prune。');
+  text = line(text, '2. 清理 worktree:', '2. 清除 test_branch 之前先展示 inspect.test 和旧目标。重新检查原配置未变，禁止删除远端或手工检出。已有绑定时必须先在原配置下清理成功才能清除目标，拒绝清理或失败即停，保留配置和现场。仅对存在的 owned `test` 询问是否清理,给出路径、分支和 tip;同意后先离开该检出,在主仓运行 `node "$LIFECYCLE" remove "<test.branch>" test "<expected-tip>"`。' + removeSnapshot + ' 脏或无法安全清理则停止,不强制删除、不 prune。');
   text = line(text, '3. 询问是否整体清理', '3. 仅询问主仓 `.speccode/` 下 `state/`、`memory/`、`sdd/`、`brainstorm/` 四个确切运行时目录;现有才询问,确认后才清理。如果任何已登记或非托管 Git 检出在目标目录里或有路径重叠,或目录归属不能核实,整个目标跳过;不跟随符号链接,不删除工作树或通用父目录。');
-  return line(text, '4. 用 `write-config', '4. 有 config 时用 `node "$ENGINE" write-config --cwd . --json-stdin` 原子写回:只删除经用户确认的字段,其他键和值(包括其他宿主的 `worktree_dir`)保持不变。');
+  return line(text, '4. 用 `write-config', '4. 重读原配置并重新 inspect，配置变化或清除目标时仍有 test 则停止。有 config 时用 `node "$ENGINE" write-config --cwd . --json-stdin` 原子写回:只删除经用户确认的字段,其他键和值(包括其他宿主的 `worktree_dir`)保持不变。');
 }
 
 function finishChild(text) {
@@ -195,41 +195,71 @@ function testing(text) {
 ## 前置
 
 ` + initialized + ' ' + inspect + `
-\`--clean\` 跳过下面的 feature 选择和菜单。其他情况:当前是 owned feature 则选它;当前是已登记的 owned child 则用 \`context\` 取其父 feature;其余只从 \`features\` 中有 live \`manifestPath\` 的 owned feature 请用户选择。无法确认精确路径、分支或已提交清单则停。使用 feature 的 \`path/manifestPath\` 作清单回写位置、\`slug\` 作父 slug;从已提交清单读测试来源与命令,不读子检出副本。\`repoRoot\` 作主仓根。
+主仓配置读取失败或非对象即停。按 \`test_branch\` 键存在性分流，存在即共享，损坏或验证失败停止，绝不降级。缺键且无旧共享绑定才用临时菜单。\`--clean\` 只走清理，\`--ask\` 重新询问测试约定。其他情况:当前是 owned feature 则选它;当前是已登记的 owned child 则用 \`context\` 取其父 feature;其余只从 \`features\` 中有 live \`manifestPath\` 的 owned feature 请用户选择。无法确认精确路径、分支或已提交清单则停。使用 feature 的 \`path/manifestPath\` 作清单回写位置、\`slug\` 作父 slug;从已提交清单读测试来源与命令,不读子检出副本。\`repoRoot\` 作主仓根。
 `);
   text = line(text, '`--clean`:跳过菜单与前置第 2、4、5 步', '`--clean`:只执行清理。`--ask`:进入「测试约定」时重新询问。');
   text = section(text, '测试 worktree(第 1、3 项;第 2 项要求它已存在)', '状态回写(合入之后)', `
+## 共享提测
+
+仅提供「合入并测试」和「只重跑测试」。禁止共享强推、远端删除和从 trunk 重建。所有远端操作在主仓执行。以主仓配置的短名为目标，拒绝非字符串、空串、空白、NUL、以 -、origin/ 或 refs/ 开头、HEAD、@，用 git check-ref-format 检查完整 refs/heads/ 引用。复核\`node "$ENGINE" default-branch --cwd .\` 和 \`git ls-remote --symref origin HEAD\`，拒绝任一主干、查询错误、多个或非 refs/heads/ 符号引用。无符号引用时仍核实本地解析的主干。记录 \`git remote get-url --all origin\` 和 \`git remote get-url --push --all origin\` 的唯一且相同地址，拒绝镜像推送。用 \`git ls-remote --exit-code --heads origin refs/heads/<testTarget>\` 只接受唯一精确同名引用。
+
+每次重新 inspect，核对 owned test 路径、分支、创建基准、预期 tip 和归属，拒绝锁定或进行中的 Git 操作。inspect 不验证目标。共享模式已有 test 时从该检出的 \`git rev-parse --absolute-git-dir\` 只读核实 \`speccode-shared-test/target.json\` 与 \`speccode-shared-test.json\` 均为普通文件、目录无链接，两份内容都严格等于 \`JSON.stringify({name: testTarget, base: inspect.test.base})\`。临时模式要求两处绑定连同绑定目录均不存在。残缺、错配或无法证明即停，不改写绑定。
+- 合入并测试每轮即使已有检出也运行 \`node "$LIFECYCLE" create-test\`。使用 create-test 返回的 testTarget 和 testBase；本地分支仅由 worktree.branch 指定。复核 testTarget 等于配置、worktree.tip 和远端 SHA 等于 testBase，重新 inspect 核实绑定。展示路径、本地分支、目标和基准，进入下方公共合入步骤 3–5。
+- 只重跑保持 HEAD 且不推送。要求已有干净且绑定匹配的检出，不运行 create-test。展示现有 SHA，核实创建基准是 HEAD 的祖先，并检查创建基准仍在远端历史中（按下文抓取并核对）。只核对已包含来源，进入测试约定和执行测试，CI 仅查看此 SHA 既有结果。
+
 ## 测试 worktree、合入对象与重建
+
+步骤 1、2 仅用于临时菜单。临时只重跑同样要求已有且无共享绑定，保持 HEAD，跳过合入和状态回写。
 
 1. 只复用 \`inspect.test\` 对应的 owned 检出,不认目录、手工 worktree 或分支名猜测。只重跑要求它已经存在。合入或重建时若不存在 owned test,运行 \`node "$LIFECYCLE" create-test\`,用返回的 \`worktree.path\`、\`worktree.branch\` 和 \`worktree.tip\`。默认分支由 helper 解析。需要最新 trunk 可先显式 fetch 默认分支;无远端时说明只使用本地 tip,fetch 失败时报告并停止,不隐瞒使用陈旧 tip。
 2. 重建时展示旧 owned test 的路径、分支、tip,让用户确认。重新 inspect 核对后运行 \`node "$LIFECYCLE" rebuild-test "<expected-tip>"\`。只在该 owned test 中安全回到已解析的 trunk tip;路径与分支不变。` + removeSnapshot + `
    拒绝脏、陈旧或非托管的检出;不 reset --hard、不 clean、不 prune、不删除残留目录或手工引用。
 3. 合入前重新 inspect,核对 owned test、父 feature 与选中子变更的精确 \`path/branch/tip\`。只选择该 feature 的 \`rows\` 登记的在飞 owned children(排除 \`done/cancelled\`、无分支与有 exact landed trailer 的行)。无 owned 检出则说明,不得用同名本地或远端 ref 补位。按清单顺序列出,默认全部,用户可选子集;无合格行则先询问是否仅测 feature。提示子检出未提交改动不包含在测试结果中。
-4. 测试检出必须干净且无未结束 Git 操作。先 feature,再逐个子变更,仅合入刚核对的精确 tip:\`git -C "<test.path>" merge -s ort --no-ff --no-edit --no-autostash --no-overwrite-ignore "<verified-tip>"\`。每次合入前重新 inspect 核对路径、归属和 tip;测试 tip 每步只能按自己成功的合入结果推进,有意外变化就停。MUST NOT squash。冲突先记文件,只 abort 本次在已验证测试检出发起的 merge,停止并引导回父/子检出解决;无冲突的非零退出只报告停止,不自动 abort。若旧测试分支含后来落地子变更的原始提交,建议重建后再跑;不在测试检出解决并提交冲突。
-5. 合入成功后触发 \`onTestMerged\`(warn-only;载荷含 \`command\`、\`feature_branch\`、实际合入的 \`worktree_branches\`、\`test_branch\`)。再在 owned feature 更新状态,并执行测试约定。仅重跑路径不更新状态;只对已验证的 owned tip 做祖先核对,说明哪些新提交未包含在测试中。
+4. 固定本轮父、子来源 SHA，重试也沿用。共享时从 testBase 开始记录预期 HEAD 和空列表。临时模式从当前 tip 开始。每步先用 \`git merge-base --is-ancestor <来源 SHA> <预期 HEAD>\` 判断，返回 0 表示已包含的无操作来源，合入后 HEAD 必须不变，单独登记；返回 1 时成功后核实新提交恰有双亲，按顺序记录「新 SHA 预期 HEAD 来源 SHA」，更新预期 HEAD。其他返回码或不符即停。历史检查与合入禁用 replace 对象。即使 pull.twohead=octopus 也显式使用 ort。测试检出必须干净且无未结束 Git 操作。先 feature,再逐个子变更,仅合入已固定且核实的精确 tip:\`git -C "<test.path>" merge -s ort --no-ff --no-edit --no-autostash --no-overwrite-ignore "<verified-tip>"\`。每次合入前重读配置并重新 inspect 核对绑定、路径、归属和预期 tip（重试允许下文逐笔核对的清单提交，但合入原 SHA）;测试 tip 每步只能按自己成功的合入结果推进,有意外变化就停。MUST NOT squash。冲突先记文件,只 abort 本次在已验证测试检出发起的 merge,停止并引导回父/子检出解决;无冲突的非零退出只报告停止,不自动 abort。仅临时模式下，若旧测试分支含后来落地子变更的原始提交,建议重建后再跑;不在测试检出解决并提交冲突。
+5. 合入成功后重新核对来源、检出及 HEAD。两种 hook 的 test_branch 共享时填 testTarget，临时填本地分支。触发 \`onTestMerged\`(warn-only;载荷含 \`command\`、\`feature_branch\`、实际合入的 \`worktree_branches\`、\`test_branch\`)。再在 owned feature 更新状态（重试不重复回写已核对的状态）,并执行测试约定。仅重跑路径不更新状态;只对已验证的 owned tip 做祖先核对,说明哪些新提交未包含在测试中。
 `);
   text = line(text, '回写前 `git -C <写回位置>', '回写前重新 inspect 核对 owned feature 的 path/branch/tip 仍是纳入测试的版本;`git -C "<写回位置>" status --porcelain --untracked-files=all -- "<manifestPath>"` 非空或登记行状态变化 → 停止并请用户处理。只把本轮已合入的 `row.slug` 行从 `in_progress` 改为 `testing`,已是 `testing` 的不动;无变化则不提交。有变化才路径限定提交:');
   text = replace(text, 'git -C <写回位置> add speccode/features/<父 slug>/feature.md', 'git -C "<写回位置>" add -- "<manifestPath>"');
   text = replace(text, '-- speccode/features/<父 slug>/feature.md', '-- "<manifestPath>"');
-  var results = '任一项失败或用户中止 → 报告未通过并停止,保留 `testing` 状态,修复在子变更检出;全部来源通过才报告通过并按本轮合入或祖先核对列出的 owned 子变更引导 finishing-worktree。只合入 feature 时通过则推进下一 planned 行或 finishing-feature;失败引导开修复子变更。结果不写入清单。';
+  text = replace(text, '## 执行测试', `## 共享推送与复验
+
+共享「合入并测试」先按「执行测试」顺序执行，仅在选择推送后 CI 且所选本地测试通过后进入本节推送步骤。只在此处推送，不再执行临时推送。最后的预期 HEAD 为 verified-sha，测试前后、首次和重试推送前以及重置前均须复验：
+- 重读主仓配置，重新 inspect 核实绑定、所有权、来源和实际 HEAD。父分支仅允许从原 SHA 连续追加逐笔核对过的本轮清单状态和测试约定提交，保留原 SHA 用于合入和复验。核对登记行、路径与实际 diff，任何其他变化或写回失败即停。测试检出必须干净且无进行中操作，含未跟踪、忽略文件、assume-unchanged 或 skip-worktree 均停止。
+- 在测试检出用 \`git --no-replace-objects rev-list --first-parent --reverse --parents <testBase>..<verified-sha>\` 核对完整第一父链。逐行逐字比对本轮列表、顺序及双亲，空列表要求 verified-sha 等于 testBase。逐步核对已包含的无操作来源确为当时 HEAD 的祖先。用 merge-base --is-ancestor 核实基准及每个来源均为 verified-sha 的祖先。任何额外提交、错误或不符立即停止。
+- 重做共享目标校验，核实 URL 未变，展示地址、本地分支、origin 完整目标、基准及已验 SHA。每次用户确认后再做全部复验，远端仍为 testBase 才以主仓为 cwd、分离参数执行普通推送：
+\`git push --no-follow-tags origin <verified-sha>:refs/heads/<testTarget>\`
+普通推送无法消除最后一刻删除后重建的竞态，需服务端保护创建和删除。
+
+推送前发现并发前进或普通推送明确因非快进被拒，共用额度最多重试一次。\`git fetch --no-tags --refmap= origin refs/heads/<testTarget>\` 成功才取 \`git rev-parse --verify FETCH_HEAD^{commit}\` 为 next，与唯一精确远端引用核对。要求 next 不等于 testBase 且 \`git merge-base --is-ancestor <testBase> <next>\` 成功。展示待重置的本地检出、当前 SHA 和 next，询问是否允许重置。用户确认后、重置前立即重复全部复验，要求远端仍等于 next，配置、归属、来源、干净状态、HEAD 和第一父链均未变，且独有历史全为本轮合并。任一条件不满足即停，全部通过才在本地受管测试检出执行 \`git -C "<test.path>" reset --keep <next>\`。重新 inspect 核对 HEAD 为 next，以 next 替换 testBase，清空合并记录，按原顺序重合原 SHA，重走钩子、重测并再次复验和确认。新一轮取代旧轮，不再返回旧轮推送。远端删除、改写、再次变化、来源或配置变化、权限或网络错误均立即停止。推送最终失败按 ci 失败上报。
+成功后只查看对应 SHA 的流水线，展示 \`gh run list --branch <testTarget> --commit <verified-sha>\` 或 GitLab 流水线页，不轮询。CI 与人工结果必须匹配实际提交或对应构建。
+
+## 执行测试
+
+各项执行前后重新 inspect，核实来源（仅允许上述清单回写）、配置、绑定和被测 HEAD 未变。未选择来源仅报告合入，所选 CI 或人工结果缺失或不匹配则报告待验收，均不得记为通过。`);
+  const results = '任一项失败或用户中止 → 报告未通过并停止,保留 `testing` 状态,修复在子变更检出;全部来源通过才报告通过并按本轮合入或祖先核对列出的 owned 子变更引导 finishing-worktree。只合入 feature 时通过则推进下一 planned 行或 finishing-feature;失败引导开修复子变更。结果不写入清单。';
   text = line(text, '任一项失败或用户中止 →', results);
-  text = line(text, '- **推送后 CI**:', '- **推送后 CI**:仅在本地测试(若选择)通过且用户确认后重新 inspect,仅以已验证 tip 与明确目标分支推送(例如 `git -C "<主仓根>" push origin "<verified-tip>:refs/heads/<test.branch>"`);重建导致非快进时,只有确认远端属于本 workflow 且用户允许覆盖该确切远端 tip,才使用显式 `--force-with-lease=<ref>:<expected-remote-tip>`。失败就报告并停止;只给 CI 查看方式并等待用户回报,不轮询。不确定的结果不得写成通过。');
+  text = replace(text, '成功后为本地测试分支设置对应 origin 上游。', '成功后只报告实际目标和 SHA，不改变上游。');
+  text = replace(text, '写回失败 → 报告并继续(本次按用户的回答执行)', '写回失败 → 共享模式停止，临时模式报告并按本次回答继续');
+  text = replace(text, '临时推送（含重推）前', '以下仅限临时模式，目标只用已核对的 worktree.branch，重查 inspect 和绑定缺失，禁止推送任一默认主干。临时推送（含重推）前');
   text = section(text, '清理(`--clean`)', '护栏', `
 ## 清理(\`--clean\`)
 
-只处理 \`inspect.test\`。不存在则报告,不寻找同名 ref;存在则展示准确路径、分支、tip 并确认。先离开目标检出,从主仓运行 \`node "$LIFECYCLE" remove "<test.branch>" test "<expected-tip>"\`。` + removeSnapshot + `
+重读主仓配置并核实绑定未变，共享模式重新核实 origin 地址和目标，仅由 remove 校验共享远端包含创建基准和当前 tip，失败保留现场。只处理 \`inspect.test\`。不存在则报告,不寻找同名 ref;存在则展示准确路径、分支、tip 并确认。先离开目标检出,从主仓运行 \`node "$LIFECYCLE" remove "<test.branch>" test "<expected-tip>"\`。` + removeSnapshot + `
 脏或冲突都停止,不删任何远端分支、不 prune。
 `);
   return line(text, '- 所有 `git worktree` 操作', '- 创建、重建与清理只经 lifecycle helper。清单回写 MUST 带路径限定,绝不在子或测试检出改清单。');
 }
 
 function init(text) {
-  text = replace(text, 'optional pr_tool / worktree_dir / hooks', 'optional pr_tool / hooks');
+  text = replace(text, 'optional pr_tool / worktree_dir / hooks', 'optional pr_tool / hooks / test_branch');
   text = line(text, '2. **询问 worktree_dir**:', '2. Codex worktree 使用原生设置,不在项目配置选择目录。全新 init 不写 `worktree_dir`;二次 init 遇到该键时原值透传给其他宿主,不消费、不校正或删除。');
-  text = line(text, '4. **组装 config v3**', '4. 组装 `version: 3`、`initialized_at`(ISO 8601 UTC)、`pr_tool`;`hooks` 仅用户配置时存在。用 `node "$ENGINE" write-config --cwd . --json-stdin` 保存(二次 init 先走幂等流程,不提前写入)。');
+  text = replace(text, '完整引擎和 lite 同样执行', '在主仓执行');
+  text = replace(text, '与 default-branch 解析', '与 `node "$ENGINE" default-branch --cwd .` 解析');
+  text = line(text, '   - lite 手写配置', '');
+  text = line(text, '4. **组装 config v3**', '4. 组装 config v3 时仅在校验并确认后加入 `test_branch`。首次留空省略，二次仅经确认修改或清除，保留原 `worktree_dir`。写入前重新读主仓配置并运行 `node "$LIFECYCLE" inspect`，配置变化或归属不明即停。新增、修改或移除目标时如已有 inspect.test，先保留原配置，引导在原配置下 /speccode:testing --clean 后重试，禁止改绑。其余字段为 `version: 3`、`initialized_at`(ISO 8601 UTC)、`pr_tool`;`hooks` 仅用户配置时存在。用 `node "$ENGINE" write-config --cwd . --json-stdin` 保存(二次 init 先走幂等流程,不提前写入)。');
   text = replace(text, '(lite 模式跳过本步并说明——`repo-merge-config` 属锚点段「编排不可用」行,本命令不因此中止)', '');
-  text = line(text, '3. 逐字段比较旧 config 与新值:', '3. 仅对 `pr_tool`/`hooks` 比较旧值与候选值;变化则请用户选择保持 / 采用 / 清除。原有 `worktree_dir` 透传,不参与询问或 diff。');
-  text = line(text, '5. 用 `write-config --json-stdin` 写回', '5. 用 `node "$ENGINE" write-config --cwd . --json-stdin` 写回;随后同全新流程运行 squash 探测,打印摘要。');
+  text = line(text, '3. 逐字段比较旧 config 与新值:', '3. 对 `pr_tool`/`hooks`/`test_branch` 比较旧值与候选值;变化则请用户选择保持 / 采用 / 清除。原有 `worktree_dir` 透传,不参与询问或 diff。');
+  text = line(text, '5. 用 `write-config --json-stdin` 写回', '5. 再执行全新流程第 4 步的写入前检查（含 inspect.test），确认原配置和绑定未变，才用 `node "$ENGINE" write-config --cwd . --json-stdin` 写回;随后同全新流程运行 squash 探测,打印摘要。');
   return line(text, '- 写 config 在引擎模式下', '- 写 config 一律经 staged engine 的 `write-config --json-stdin` 原子写入,不手写文件。');
 }
 
@@ -244,7 +274,10 @@ const contexts = {
   'writing-plans': withTrunkGuard(1),
   applying: withTrunkGuard(2),
   syncing: withTrunkGuard(2, '`speccode/changes/<slug>/` 不存在 → 报错「未找到需求目录,请先 /speccode:proposing」,退出。'),
-  archiving: withTrunkGuard(2, '若用户显式指定 slug,必须与 `row.slug` 完全一致;否则停止,不得在此检出归档其他子变更。`speccode/changes/<slug>/` 不存在 → 报错退出。'),
+  archiving(text) {
+    text = line(text, '归档提交完成后，根据', '归档提交完成后，重新运行 `node "$ENGINE" read-config --cwd .`，按主仓配置对象是否存在 `test_branch` 键分流。');
+    return withTrunkGuard(2, '若用户显式指定 slug,必须与 `row.slug` 完全一致;否则停止,不得在此检出归档其他子变更。`speccode/changes/<slug>/` 不存在 → 报错退出。')(text);
+  },
   'subagent-driven-development'(text) {
     text = line(text, '确保工作发生在隔离工作区中:', '');
     return line(text, '**绑定功能分支**:', '**绑定子检出与计划**:' + childContext + ' ' + planScope);

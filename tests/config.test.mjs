@@ -102,3 +102,12 @@ test('validateConfigShape tolerates retired keys (trunk/remote/code_intel_tools)
     [],
   );
 });
+
+test('test_branch shape distinguishes absent, short and malformed names', () => {
+  for (const cfg of [{}, { test_branch: 'staging' }, { test_branch: 'qa/联调' }]) {
+    assert.deepEqual(validateConfigShape(cfg), []);
+  }
+  for (const test_branch of [null, 1, false, [], {}, '', '  ', 'a b', 'origin/staging', 'refs/heads/staging']) {
+    assert.match(validateConfigShape({ test_branch }).join(), /test_branch/);
+  }
+});

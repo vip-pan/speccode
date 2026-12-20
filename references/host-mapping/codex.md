@@ -30,6 +30,8 @@ speccode 用 Git 在 Codex 工作树根下的独立子目录创建检出，但�
 
 子变更 squash 到父分支，feature 用一次 PR/MR 进入默认分支。清理只在主仓检出运行，不强制移除；有未提交或被 Git 忽略的文件时先自行转移或清理。归档后须由配置的 `gh` / `glab` 对同一个 `origin` 推拉项目确认 PR/MR 的来源仓库、目标分支和合并的 head SHA 都与当前 feature 匹配，才会移除本地 feature 工作树；无法验证时保留。
 
+未配置 `test_branch` 时，归档后直接用 `finishing-worktree` 走本地门禁，无需 CI。主动运行 `testing` 才按需创建临时检出。用 `init` 配置已有共享目标（如 `staging`）后，归档优先提示 `testing`，本地仍用 `<prefix><id>-speccode-test`，远端目标独立。切换前按旧配置安全清理受管检出。共享提测从最新远端基准先合 feature 再合所选子变更，仅选择推送后 CI 并确认目标及已验 SHA 后才普通推送。禁止强推、删除或重建共享目标。首次交付前仅提示回归，不自动提测。详见 speccode 源码检出目录下 `docs/DESIGN_CN.md` 的「测试流程」一节。
+
 ## MCP 注册
 
 本节与 skill 正文的 lite 降级表正交:MCP 是引擎在场的一种形态——宿主原生 agent 经 MCP tools 直接使用引擎(tools 自描述、与 CLI verb 1:1 同名),skills 的裸调链路仍走 PATH,两条链路并行不互斥。
