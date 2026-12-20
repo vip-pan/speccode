@@ -27,7 +27,7 @@
 | test-branch-config | worktree/bd82f543-test-branch-config-dev | — | done | 可选配置契约、写入校验和测试 |
 | shared-test-flow | worktree/bd82f543-shared-test-flow-dev | test-branch-config | done | init、归档路由、通用 testing、并发重验和清理保护 |
 | codex-test-target | worktree/bd82f543-codex-test-target-dev | shared-test-flow | done | Codex 受管检出共享基准、精确推送与生成包验证 |
-| test-flow-guide | worktree/bd82f543-test-flow-guide-dev | codex-test-target | in_progress | 风险回归指引、双语文档、端到端验收 |
+| test-flow-guide | worktree/bd82f543-test-flow-guide-dev | codex-test-target | done | 风险回归指引、双语文档、端到端验收 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。依赖列:仓内写 `<子变更>`,跨仓写 `<repo>:<sub-slug>`,无依赖写 `—`。
 
