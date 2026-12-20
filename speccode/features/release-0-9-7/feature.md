@@ -24,7 +24,7 @@
 
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
-| release-0-9-7 | — | — | planned | 定稿 0.9.7 版本与更新日志 |
+| release-0-9-7 | worktree/6a3fbd46-release-0-9-7-dev | — | in_progress | 定稿 0.9.7 版本与更新日志 |
 
 状态取值:`planned` 计划未开工、`in_progress` 开发中、`testing` 测试分支循环中、`done` 已落地、`cancelled` 已取消。依赖列:仓内写 `<子变更>`,跨仓写 `<repo>:<sub-slug>`,无依赖写 `—`。
 
