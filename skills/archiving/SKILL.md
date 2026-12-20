@@ -62,7 +62,10 @@ echo '{"command":"archiving","feature_branch":"<F>","worktree_branch":"<W>"}' | 
 
 ## 下一步引导
 
-- 归档完成并提交后,引导用户执行 `/speccode:finishing-worktree` 合并本 worktree 成果回功能分支。
+归档提交完成后，根据 `read-config` 读到的配置对象中是否有 `test_branch` 键分流，lite 同样检查现有 JSON。
+
+test_branch 缺省时直接引导 /speccode:finishing-worktree；需要临时联测时可先主动调用 /speccode:testing。
+已配置 test_branch 时优先引导 /speccode:testing，不得自动执行或推送。配置损坏时提示修正，不退回临时模式。现有配置无法读取或解析为 JSON 对象、值不符合 init 的共享目标短名规则或 `git check-ref-format` 检查失败时均按配置损坏处理。共享目标的远端检查由用户主动调用 testing 后执行。
 
 ## 护栏
 

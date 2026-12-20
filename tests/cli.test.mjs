@@ -2158,7 +2158,7 @@ test('testing real-merges in-flight sub-changes into a disposable test branch ba
     '报告冲突的子变更与文件并停止',
     '`git -C <测试 worktree> status --porcelain` 非空 → 提示这些改动将被丢弃',
     '`git -C <主仓根> branch -D <测试分支>`',
-    '询问是否删远端分支(用户同意才 `git -C <主仓根> push origin --delete <测试分支>`)',
+    '询问是否删远端分支(用户同意才 `git -C <主仓根> push --force-with-lease=refs/heads/<测试分支>:<已确认 SHA> origin :refs/heads/<测试分支>`)',
     // the test worktree: reuse, first creation on trunk's tip (fetch + fallback), never a second one
     '里有路径等于 `<测试 worktree>` 的条目 → 复用;否则:目录已残留在工作区 → 报错并提示手工处理(MUST NOT 自动删除);`<测试分支>` 已存在 → `git -C <主仓根> worktree add <测试 worktree> <测试分支>`;不存在 → 先 `git -C <主仓根> fetch origin <default-branch>`(无远端或失败 → 说明并改用本地 `<default-branch>`),`<trunk tip>` = `origin/<default-branch>`(或本地 `<default-branch>`),再 `git -C <主仓根> worktree add <测试 worktree> -b <测试分支> <trunk tip>`。',
     // the conflict report lists the files, then aborts; the suggestion ends with re-running
@@ -2249,7 +2249,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
     'docs(speccode): checklist <父 slug> - testing <子 slug 列表>',
     '翻成 `testing`',
     '-- speccode/features/<父 slug>/feature.md',
-    '(本轮重建过 → 加 `--force-with-lease`)', '不轮询', 'MUST NOT 推送测试分支',
+    '即使本轮重建过也先按普通快进规则检查', '不轮询', 'MUST NOT 推送测试分支',
     'speccode run-hook --cwd . --event onTestMerged', 'speccode run-hook --cwd . --event onTested',
     '"source":"local","result":"pass"',
     'MUST NOT 写进清单', 'MUST NOT 被其他命令自动衔接执行',
@@ -2269,7 +2269,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
     ';都不选 → 「只合并不测试」(第 2 项下直接结束)',
     'git -C <主仓根> fetch origin <default-branch>`(同上降级)取 `<trunk tip>`',
     '`source` ∈ `local` / `ci` / `manual`',
-    'git -C <主仓根> push -u origin <测试分支>',
+    'git -C <主仓根> push --force-with-lease=refs/heads/<测试分支>:<已确认 SHA> origin <已测 SHA>:refs/heads/<测试分支>',
     '对每个所选子变更,按清单行顺序:',
     '分支列不是 `—` 且分支存在(`git -C <主仓根> rev-parse --verify --quiet <分支>` 成功)',
     '`git -C <测试 worktree> clean -fd`(默认否)',
@@ -2302,7 +2302,7 @@ test('testing asks the test sources once, records them in the checklist, flips r
     '来源一个都不选时不询问测试命令、不写回清单(占位保留,下次仍询问)。',
     '本轮没有行被翻转(被合入的行都已是 `testing`)→ 跳过本节余下步骤。',
     '有行被翻转才提交(无变化的路径限定提交会以 nothing to commit 退出非零,那不是回写失败)',
-    '普通推送被拒(non-fast-forward——远端还是此前某轮重建前的历史)→ 加 `--force-with-lease` 重推一次',
+    '只有明确非快进且用户单独授权覆盖该确切 SHA 才允许重推一次', '状态变化或实际推送被拒即停止',
     '执行顺序固定为下面三条的顺序(本地运行 → 推送后 CI → 人工测试)',
     '第 2 项没有本轮合入:「被合入的子变更」取测试分支上已包含的子变更分支——清单「子变更状态表」分支列里的分支中,`git -C <测试 worktree> branch --merged <测试分支>` 列出的那些(该列表还含 `<测试分支>` 自身与 `<default-branch>`、`<feature 分支>` 等恰好是祖先的无关分支,一律不算),并说明它们在本轮未重新合入;有新提交的子变更分支不在列表里,那些提交不在被测内容里。',
     // final review minors: the remaining prose clauses
