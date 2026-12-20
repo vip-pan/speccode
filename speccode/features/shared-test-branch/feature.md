@@ -25,7 +25,7 @@
 | 子变更 | 分支 | 依赖 | 状态 | 说明 |
 |---|---|---|---|---|
 | test-branch-config | worktree/bd82f543-test-branch-config-dev | — | done | 可选配置契约、写入校验和测试 |
-| shared-test-flow | worktree/bd82f543-shared-test-flow-dev | test-branch-config | in_progress | init、归档路由、通用 testing、并发重验和清理保护 |
+| shared-test-flow | worktree/bd82f543-shared-test-flow-dev | test-branch-config | done | init、归档路由、通用 testing、并发重验和清理保护 |
 | codex-test-target | — | shared-test-flow | planned | Codex 受管检出共享基准、精确推送与生成包验证 |
 | test-flow-guide | — | codex-test-target | planned | 风险回归指引、双语文档、端到端验收 |
 
